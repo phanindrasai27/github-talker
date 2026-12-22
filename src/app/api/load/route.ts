@@ -6,6 +6,7 @@ import {
   buildRepoKey,
   getPublicRepo,
   purgeRepoId,
+  purgeRepoName,
   saveRepo,
   toLoadedRepoResponse,
 } from '@/lib/store';
@@ -13,6 +14,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
+  let repoFullName = '';
   try {
     const body = (await request.json()) as {
       repoUrl?: string;
@@ -24,6 +26,7 @@ export async function POST(request: NextRequest) {
 
     const rawUrl = (body.repoUrl ?? body.repo_url ?? '').trim();
     const parsed = parseGitHubUrl(rawUrl);
+    repoFullName = `${parsed.owner}/${parsed.repo}`;
     const requestedBranch = body.branch?.trim() || parsed.branch;
     const maxFiles = typeof body.maxFiles === 'number' ? body.maxFiles : 60;
 
@@ -33,7 +36,10 @@ export async function POST(request: NextRequest) {
       try {
         verified = await verifyPublicGitHubRepo(parsed.owner, parsed.repo);
       } catch (err) {
-        if (err instanceof RepositoryAccessError) purgeRepoId(err.repositoryId ?? 0);
+        if (err instanceof RepositoryAccessError) {
+          if (err.repositoryId) purgeRepoId(err.repositoryId);
+          else purgeRepoName(`${parsed.owner}/${parsed.repo}`);
+        }
         throw err;
       }
       const possibleKey = buildRepoKey(verified.id, requestedBranch);
@@ -125,6 +131,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
     }
     if (err instanceof RepositoryAccessError) {
+      if (err.repositoryId) purgeRepoId(err.repositoryId);
+      else if (repoFullName) purgeRepoName(repoFullName);
       return NextResponse.json({ error: err.message, code: err.code, repositoryId: err.repositoryId, branch: err.branch }, { status: 403 });
     }
     const message =

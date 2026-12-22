@@ -367,13 +367,26 @@ function isRepositorySegment(value: string): boolean {
   return /^[A-Za-z0-9_.-]+$/.test(value) && value !== '.' && value !== '..';
 }
 
-export async function requireSamePublicRepo(owner: string, repo: string, repositoryId: number): Promise<void> {
+export async function requireSamePublicRepo(
+  owner: string,
+  repo: string,
+  repositoryId: number,
+  branch?: string
+): Promise<void> {
   if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
     throw new RepositoryAccessError('Repository identity could not be confirmed. Reload it to continue.');
   }
-  const verified = await verifyPublicGitHubRepo(owner, repo);
+  let verified: GitHubRepoApiResponse;
+  try {
+    verified = await verifyPublicGitHubRepo(owner, repo);
+  } catch (err) {
+    // The caller always knows which session it was checking, so a denial carries that
+    // identity even though the check itself could not resolve it on a 404.
+    if (err instanceof RepositoryAccessError) throw new RepositoryAccessError(err.message, repositoryId, branch);
+    throw err;
+  }
   if (verified.id !== repositoryId) {
-    throw new RepositoryAccessError('The repository at this name changed. Reload it to start a new session.');
+    throw new RepositoryAccessError('The repository at this name changed. Reload it to start a new session.', repositoryId, branch);
   }
 }
 
@@ -389,15 +402,25 @@ export async function verifyPublicGitHubRepo(
     const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
       headers: getGitHubHeaders(true),
       cache: 'no-store',
-      redirect: 'error',
+      // A rename answers with a redirect and keeps the repository ID, so one redirect is
+      // followed and the ID comparison below still decides. Anywhere else is refused.
+      redirect: 'follow',
       signal: AbortSignal.timeout(deadlineMs),
     });
+    if (new URL(repoRes.url || `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`).origin !== GITHUB_API_BASE) {
+      throw new RepositoryCheckError('GitHub answered from an unexpected address. Try again later.');
+    }
 
     if (repoRes.status === 404) {
       throw new RepositoryAccessError('This repository is no longer available to the public. Reload it later or choose another.');
     }
     if (repoRes.status === 403 && repoRes.headers.get('x-ratelimit-remaining') === '0') {
       throw new RepositoryCheckError('GitHub rate limit prevented a public repository check. Try again later.');
+    }
+    // A 403 without the rate-limit header, and a 451, are GitHub refusing this repository
+    // rather than failing to answer, so they are denials: the cached copy goes too.
+    if (repoRes.status === 403 || repoRes.status === 451) {
+      throw new RepositoryAccessError('GitHub refuses to serve this repository to the public. Reload it later or choose another.');
     }
     if (!repoRes.ok) {
       throw new RepositoryCheckError('GitHub did not confirm this repository\'s visibility. Try again later.');

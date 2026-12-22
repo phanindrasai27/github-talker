@@ -40,6 +40,14 @@ export function buildRepoKey(repositoryId: number, branch: string): string {
   return `github:${repositoryId}@${branch}`;
 }
 
+export function purgeRepoName(fullName: string): void {
+  const wanted = fullName.toLowerCase();
+  const map = getStoreMap();
+  for (const [key, value] of Array.from(map.entries())) {
+    if (value.metadata.fullName.toLowerCase() === wanted) map.delete(key);
+  }
+}
+
 export function purgeRepoId(repositoryId: number): void {
   const map = getStoreMap();
   for (const key of Array.from(map.keys())) {
@@ -49,7 +57,7 @@ export function purgeRepoId(repositoryId: number): void {
 
 export async function revalidateStoredRepo(repo: StoredRepo): Promise<void> {
   try {
-    await requireSamePublicRepo(repo.metadata.owner, repo.metadata.repo, repo.metadata.repositoryId);
+    await requireSamePublicRepo(repo.metadata.owner, repo.metadata.repo, repo.metadata.repositoryId, repo.metadata.branch);
   } catch (err) {
     if (err instanceof RepositoryAccessError) purgeRepoId(repo.metadata.repositoryId);
     throw err;
@@ -94,6 +102,8 @@ export async function getPublicRepo(repoKey: string): Promise<StoredRepo | undef
 
 export async function listRepos(): Promise<RepoSummaryListItem[]> {
   const items: RepoSummaryListItem[] = [];
+  // A repository whose check merely failed to answer is left out of this list rather than
+  // shown as available, and stays cached for a later request to re-check.
   const checks = await Promise.allSettled(
     Array.from(getStoreMap().keys(), (repoKey) => getPublicRepo(repoKey))
   );

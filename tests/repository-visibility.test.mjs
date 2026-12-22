@@ -101,7 +101,7 @@ test('public metadata permits only unauthenticated commit and tree requests', as
 });
 
 test('a missing repository is a denial, while an unreadable answer is only unavailable', async (t) => {
-  for (const [status, expected, code] of [[404, 403, 'REPO_ACCESS_CHANGED'], [403, 503, 'REPO_CHECK_UNAVAILABLE'], [503, 503, 'REPO_CHECK_UNAVAILABLE']]) {
+  for (const [status, expected, code] of [[404, 403, 'REPO_ACCESS_CHANGED'], [403, 403, 'REPO_ACCESS_CHANGED'], [451, 403, 'REPO_ACCESS_CHANGED'], [503, 503, 'REPO_CHECK_UNAVAILABLE']]) {
     const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }));
     const res = await postLoad(request('/api/load', { repoUrl: fixture.full_name, forceReload: true }));
     assert.equal(res.status, expected);
@@ -252,5 +252,31 @@ test('a missing file stays a file error and does not clear the session', async (
   assert.equal(fetch.mock.callCount(), 3);
   fetch.mock.restore();
   t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.ok(await getPublicRepo(entry.repoKey));
+});
+
+test('a denial on the load path empties every cached branch of that repository', async (t) => {
+  memory(t);
+  const other = { ...entry, repoKey: buildRepoKey(fixture.id, 'release'), metadata: { ...metadata, branch: 'release' } };
+  saveRepo(entry);
+  saveRepo(other);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const res = await postLoad(request('/api/load', { repoUrl: fixture.full_name, forceReload: true }));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, 'REPO_ACCESS_CHANGED');
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.restore();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.equal(await getPublicRepo(entry.repoKey), undefined);
+  assert.equal(await getPublicRepo(other.repoKey), undefined);
+});
+
+test('a renamed repository keeps its session because the ID is unchanged', async (t) => {
+  memory(t);
+  saveRepo(entry);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ...publicFixture, full_name: 'example-owner/renamed-repo' }));
+  const res = await getRecent(request(`/api/repos?repoKey=${encodeURIComponent(entry.repoKey)}`));
+  assert.equal(res.status, 200);
+  assert.equal(fetch.mock.callCount(), 1);
   assert.ok(await getPublicRepo(entry.repoKey));
 });
