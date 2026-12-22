@@ -6,6 +6,7 @@ import {
   fetchSingleRawFile,
   isSafeGitRef,
   RepositoryAccessError,
+  RepositoryCheckError,
   requireSamePublicRepo,
   treeContainsFile,
   verifyPublicGitHubRepo,
@@ -99,11 +100,12 @@ test('public metadata permits only unauthenticated commit and tree requests', as
   assert.equal(fetch.mock.callCount(), 3);
 });
 
-test('missing metadata and access errors fail the fresh load before any other request', async (t) => {
-  for (const status of [403,404,503]) {
+test('a missing repository is a denial, while an unreadable answer is only unavailable', async (t) => {
+  for (const [status, expected, code] of [[404, 403, 'REPO_ACCESS_CHANGED'], [403, 503, 'REPO_CHECK_UNAVAILABLE'], [503, 503, 'REPO_CHECK_UNAVAILABLE']]) {
     const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }));
     const res = await postLoad(request('/api/load', { repoUrl: fixture.full_name, forceReload: true }));
-    assert.equal(res.status, 403);
+    assert.equal(res.status, expected);
+    assert.equal((await res.json()).code, code);
     assert.equal(fetch.mock.callCount(), 1);
     fetch.mock.restore();
   }
@@ -116,7 +118,7 @@ test('a slow metadata call is aborted rather than yielding a usable record', asy
   }));
   const keepAlive = setTimeout(() => {}, 100);
   try {
-    await assert.rejects(verifyPublicGitHubRepo(fixture.owner.login, fixture.name, 12), RepositoryAccessError);
+    await assert.rejects(verifyPublicGitHubRepo(fixture.owner.login, fixture.name, 12), RepositoryCheckError);
     assert.ok(aborted);
     assert.equal(fetch.mock.callCount(), 1);
   } finally {
@@ -205,4 +207,50 @@ test('fresh ID check is required immediately before embedding', async (t) => {
   await assert.rejects(requireSamePublicRepo(metadata.owner, metadata.repo, metadata.repositoryId), RepositoryAccessError);
   await assert.rejects(embedTexts(['synthetic text'], metadata), RepositoryAccessError);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('a transient GitHub failure refuses to serve but keeps the cached session', async (t) => {
+  memory(t);
+  saveRepo(entry);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const res = await getRecent(request(`/api/repos?repoKey=${encodeURIComponent(entry.repoKey)}`));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).code, 'REPO_CHECK_UNAVAILABLE');
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.restore();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.ok(await getPublicRepo(entry.repoKey));
+});
+
+test('a definitive denial purges every cached branch of that repository', async (t) => {
+  memory(t);
+  const other = { ...entry, repoKey: buildRepoKey(fixture.id, 'release'), metadata: { ...metadata, branch: 'release' } };
+  saveRepo(entry);
+  saveRepo(other);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const res = await getFile(request(`/api/file?repoKey=${encodeURIComponent(entry.repoKey)}&path=${encodeURIComponent(file.path)}`));
+  assert.equal(res.status, 403);
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.restore();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.equal(await getPublicRepo(entry.repoKey), undefined);
+  assert.equal(await getPublicRepo(other.repoKey), undefined);
+});
+
+test('a missing file stays a file error and does not clear the session', async (t) => {
+  memory(t);
+  saveRepo(entry);
+  const fetch = t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).startsWith('https://raw.githubusercontent.com/')) return new Response(null, { status: 500 });
+    return Response.json(publicFixture);
+  });
+  const missing = { ...file, path: 'src/known-but-unreadable.ts' };
+  const session = { ...entry, tree: [file, missing] };
+  saveRepo(session);
+  const res = await getFile(request(`/api/file?repoKey=${encodeURIComponent(entry.repoKey)}&path=${encodeURIComponent(missing.path)}`));
+  assert.equal(res.status, 404);
+  assert.equal(fetch.mock.callCount(), 3);
+  fetch.mock.restore();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.ok(await getPublicRepo(entry.repoKey));
 });

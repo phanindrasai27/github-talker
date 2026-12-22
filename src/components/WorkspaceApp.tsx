@@ -86,16 +86,21 @@ export default function WorkspaceApp() {
   const visibleRepo = useRef<string | null>(null);
   const loadGeneration = useRef(0);
 
-  const clearDeniedRepo = useCallback((message: string) => {
+  const clearDeniedRepo = useCallback(
+    (message: string, repositoryId?: number, branch?: string) => {
     ++loadGeneration.current;
-    const deniedKey = visibleRepo.current;
     visibleRepo.current = null;
-    if (deniedKey?.startsWith('github:')) {
-      try {
-        window.localStorage.removeItem(`gt_messages_verified_${deniedKey.slice('github:'.length)}`);
-      } catch {
-        // Storage may be disabled.
+    try {
+      const exact = repositoryId ? `gt_messages_verified_${repositoryId}@${branch ?? ''}` : null;
+      for (let index = window.localStorage.length - 1; index >= 0; index--) {
+        const key = window.localStorage.key(index);
+        if (!key?.startsWith('gt_messages_verified_')) continue;
+        if (repositoryId === undefined || key === exact || key.startsWith(`gt_messages_verified_${repositoryId}@`)) {
+          window.localStorage.removeItem(key);
+        }
       }
+    } catch {
+      // Storage may be disabled.
     }
     abortRef.current?.abort();
     setRepo(null);
@@ -109,7 +114,9 @@ export default function WorkspaceApp() {
     setIsLoadingRepo(false);
     setQuestion('');
     setLoadError(message);
-  }, []);
+    },
+    []
+  );
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -260,12 +267,14 @@ export default function WorkspaceApp() {
       const data = (await res.json()) as LoadedRepoResponse & {
         error?: string;
         code?: string;
+        repositoryId?: number;
+        branch?: string;
       };
 
       if (generation !== loadGeneration.current) return;
       if (!res.ok) {
         if (data.code === ACCESS_CHANGED) {
-          clearDeniedRepo(data.error || 'Repository access was lost.');
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch);
           return;
         }
         throw new Error(data.error || `Failed to load repository (HTTP ${res.status}).`);
@@ -294,11 +303,13 @@ export default function WorkspaceApp() {
       const data = (await res.json()) as LoadedRepoResponse & {
         error?: string;
         code?: string;
+        repositoryId?: number;
+        branch?: string;
       };
       if (generation !== loadGeneration.current) return;
       if (!res.ok) {
         if (data.code === ACCESS_CHANGED) {
-          clearDeniedRepo(data.error || 'Repository access was lost.');
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch);
           return;
         }
         throw new Error(data.error || 'Cached repository is no longer available.');
@@ -345,11 +356,13 @@ export default function WorkspaceApp() {
         const data = (await res.json()) as ActiveFileContent & {
           error?: string;
           code?: string;
+          repositoryId?: number;
+          branch?: string;
         };
         if (visibleRepo.current !== repo.repoKey) return;
         if (!res.ok) {
-          if (data.code === ACCESS_CHANGED || res.status === 404) {
-            clearDeniedRepo(data.error || 'Repository session is unavailable.');
+          if (data.code === ACCESS_CHANGED) {
+            clearDeniedRepo(data.error || 'Repository session is unavailable.', data.repositoryId, data.branch);
             return;
           }
           throw new Error(data.error || 'Failed to load file.');
@@ -423,6 +436,7 @@ export default function WorkspaceApp() {
           question: text,
           history: historyPayload,
           historyRepositoryId: repo.metadata.repositoryId,
+          historyBranch: repo.metadata.branch,
           focusedFile: targetFocus,
         }),
         signal: controller.signal,
@@ -432,10 +446,12 @@ export default function WorkspaceApp() {
         const errData = (await res.json().catch(() => ({}))) as {
           error?: string;
           code?: string;
+          repositoryId?: number;
+          branch?: string;
         };
         if (visibleRepo.current !== repo.repoKey) return;
         if (errData.code === ACCESS_CHANGED || errData.code === 'REPO_NOT_LOADED') {
-          clearDeniedRepo(errData.error || 'Repository session is unavailable.');
+          clearDeniedRepo(errData.error || 'Repository session is unavailable.', errData.repositoryId, errData.branch);
           return;
         }
         throw new Error(
@@ -475,6 +491,8 @@ export default function WorkspaceApp() {
             text?: string;
             message?: string;
             code?: string;
+            repositoryId?: number;
+            branch?: string;
           };
 
           if (payload.type === 'sources' && Array.isArray(payload.sources)) {
@@ -495,7 +513,7 @@ export default function WorkspaceApp() {
             );
           } else if (payload.type === 'error') {
             if (payload.code === ACCESS_CHANGED) {
-              clearDeniedRepo(payload.message || 'Repository access was lost.');
+              clearDeniedRepo(payload.message || 'Repository access was lost.', payload.repositoryId, payload.branch);
               return;
             }
             throw new Error(payload.message || 'Streaming generation failed.');

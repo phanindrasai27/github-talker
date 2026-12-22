@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { detectLanguage, fetchSingleRawFile, RepositoryAccessError, toCodeFenceLang, treeContainsFile } from '@/lib/github';
+import { detectLanguage, fetchSingleRawFile, RepositoryAccessError, RepositoryCheckError, toCodeFenceLang, treeContainsFile } from '@/lib/github';
 import { getPublicRepo, revalidateStoredRepo } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
         fenceLanguage: toCodeFenceLang(cached.language),
         content: cached.content,
         indexed: true,
-        githubUrl: `${repo.metadata.url}/blob/${encodeURIComponent(repo.metadata.branch)}/${filePath}`,
+        githubUrl: `${repo.metadata.url}/blob/${repo.metadata.commitSha}/${filePath}`,
       });
     }
 
@@ -63,10 +63,11 @@ export async function GET(request: NextRequest) {
       fenceLanguage: toCodeFenceLang(language),
       content,
       indexed: false,
-      githubUrl: `${repo.metadata.url}/blob/${encodeURIComponent(repo.metadata.branch)}/${filePath}`,
+      githubUrl: `${repo.metadata.url}/blob/${repo.metadata.commitSha}/${filePath}`,
     });
   } catch (err: unknown) {
-    if (err instanceof RepositoryAccessError) return NextResponse.json({ error: err.message, code: err.code }, { status: 403 });
+    if (err instanceof RepositoryAccessError) return NextResponse.json({ error: err.message, code: err.code, repositoryId: err.repositoryId, branch: err.branch }, { status: 403 });
+    if (err instanceof RepositoryCheckError) return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
     const message = err instanceof Error ? err.message : 'Failed to load file.';
     return NextResponse.json({ error: message }, { status: 500 });
   }

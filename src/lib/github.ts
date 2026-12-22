@@ -332,6 +332,20 @@ interface GitHubTreeApiResponse {
 
 export class RepositoryAccessError extends Error {
   readonly code = 'REPO_ACCESS_CHANGED';
+  readonly repositoryId?: number;
+  readonly branch?: string;
+
+  constructor(message: string, repositoryId?: number, branch?: string) {
+    super(message);
+    this.repositoryId = repositoryId;
+    this.branch = branch;
+  }
+}
+
+// GitHub could not be asked, or answered ambiguously. Serving stops, but the cached
+// record is kept: a 503 or a timeout is not evidence that the repository changed.
+export class RepositoryCheckError extends Error {
+  readonly code = 'REPO_CHECK_UNAVAILABLE';
 }
 
 export function isSafeRelativeFilePath(value: string): boolean {
@@ -379,13 +393,16 @@ export async function verifyPublicGitHubRepo(
       signal: AbortSignal.timeout(deadlineMs),
     });
 
+    if (repoRes.status === 404) {
+      throw new RepositoryAccessError('This repository is no longer available to the public. Reload it later or choose another.');
+    }
     if (repoRes.status === 403 && repoRes.headers.get('x-ratelimit-remaining') === '0') {
-      throw new RepositoryAccessError('GitHub rate limit prevented a fresh public repository check. Try again later.');
+      throw new RepositoryCheckError('GitHub rate limit prevented a public repository check. Try again later.');
     }
     if (!repoRes.ok) {
-      throw new RepositoryAccessError('GitHub did not confirm that this repository is public.');
+      throw new RepositoryCheckError('GitHub did not confirm this repository\'s visibility. Try again later.');
     }
-    const repoData = (await repoRes.json()) as GitHubRepoApiResponse | null;
+    const repoData = (await repoRes.json().catch(() => { throw new RepositoryCheckError('GitHub returned an unreadable response. Try again later.'); })) as GitHubRepoApiResponse | null;
     if (repoData?.visibility !== 'public' || repoData.private !== false ||
         !Number.isSafeInteger(repoData.id) || repoData.id <= 0 ||
         typeof repoData.owner?.login !== 'string' || !isRepositorySegment(repoData.owner.login) ||
@@ -394,8 +411,8 @@ export async function verifyPublicGitHubRepo(
     }
     return repoData;
   } catch (err) {
-    if (err instanceof RepositoryAccessError) throw err;
-    throw new RepositoryAccessError('GitHub did not confirm that this repository is public. Try again later.');
+    if (err instanceof RepositoryAccessError || err instanceof RepositoryCheckError) throw err;
+    throw new RepositoryCheckError('GitHub could not be reached to confirm this repository. Try again later.');
   }
 }
 
@@ -514,7 +531,15 @@ export async function fetchGitHubRepoSnapshot(params: {
   const actuallyIndexedSet = new Set(fetchedFiles.map((f) => f.path));
 
   // Build clean tree items (cap to 1500 blobs for UI responsiveness)
-  const tree: TreeItem[] = rawBlobs.slice(0, 1500).map((blob) => ({
+  const shown = rawBlobs.slice(0, 1500);
+  const shownPaths = new Set(shown.map((blob) => blob.path));
+  for (const item of selected) {
+    if (!shownPaths.has(item.path)) {
+      const blob = rawBlobs.find((b) => b.path === item.path);
+      if (blob) { shown.push(blob); shownPaths.add(item.path); }
+    }
+  }
+  const tree: TreeItem[] = shown.map((blob) => ({
     path: blob.path,
     name: blob.path.split('/').pop() ?? blob.path,
     type: 'blob',

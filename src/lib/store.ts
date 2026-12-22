@@ -40,11 +40,18 @@ export function buildRepoKey(repositoryId: number, branch: string): string {
   return `github:${repositoryId}@${branch}`;
 }
 
+export function purgeRepoId(repositoryId: number): void {
+  const map = getStoreMap();
+  for (const key of Array.from(map.keys())) {
+    if (key.startsWith(`github:${repositoryId}@`)) map.delete(key);
+  }
+}
+
 export async function revalidateStoredRepo(repo: StoredRepo): Promise<void> {
   try {
     await requireSamePublicRepo(repo.metadata.owner, repo.metadata.repo, repo.metadata.repositoryId);
   } catch (err) {
-    getStoreMap().delete(repo.repoKey);
+    if (err instanceof RepositoryAccessError) purgeRepoId(repo.metadata.repositoryId);
     throw err;
   }
 }

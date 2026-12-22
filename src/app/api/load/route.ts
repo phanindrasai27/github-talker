@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRepoSummary } from '@/lib/gemini';
-import { fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
+import { fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, RepositoryCheckError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
 import { chunkFiles, embedRepositoryChunks } from '@/lib/rag';
 import {
   buildRepoKey,
   getPublicRepo,
+  purgeRepoId,
   saveRepo,
   toLoadedRepoResponse,
 } from '@/lib/store';
@@ -28,7 +29,13 @@ export async function POST(request: NextRequest) {
 
     // Return cached repository immediately if branch matches and reload is not forced
     if (!body.forceReload && requestedBranch) {
-      const verified = await verifyPublicGitHubRepo(parsed.owner, parsed.repo);
+      let verified;
+      try {
+        verified = await verifyPublicGitHubRepo(parsed.owner, parsed.repo);
+      } catch (err) {
+        if (err instanceof RepositoryAccessError) purgeRepoId(err.repositoryId ?? 0);
+        throw err;
+      }
       const possibleKey = buildRepoKey(verified.id, requestedBranch);
       const cached = await getPublicRepo(possibleKey);
       if (cached) {
@@ -114,7 +121,12 @@ export async function POST(request: NextRequest) {
     saveRepo(record);
     return NextResponse.json(toLoadedRepoResponse(record));
   } catch (err: unknown) {
-    if (err instanceof RepositoryAccessError) return NextResponse.json({ error: err.message, code: err.code }, { status: 403 });
+    if (err instanceof RepositoryCheckError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
+    if (err instanceof RepositoryAccessError) {
+      return NextResponse.json({ error: err.message, code: err.code, repositoryId: err.repositoryId, branch: err.branch }, { status: 403 });
+    }
     const message =
       err instanceof Error ? err.message : 'Failed to load GitHub repository.';
     const lower = message.toLowerCase();
