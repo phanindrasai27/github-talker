@@ -87,7 +87,7 @@ export default function WorkspaceApp() {
   const loadGeneration = useRef(0);
 
   const clearDeniedRepo = useCallback(
-    (message: string, repositoryId?: number, branch?: string) => {
+    (message: string, repositoryId?: number, branch?: string, purgedIds?: number[]) => {
     ++loadGeneration.current;
     visibleRepo.current = null;
     try {
@@ -95,7 +95,8 @@ export default function WorkspaceApp() {
       for (let index = window.localStorage.length - 1; index >= 0; index--) {
         const key = window.localStorage.key(index);
         if (!key?.startsWith('gt_messages_verified_')) continue;
-        if (repositoryId === undefined || key === exact || key.startsWith(`gt_messages_verified_${repositoryId}@`)) {
+        const ids = repositoryId === undefined ? (purgedIds ?? []) : [repositoryId];
+        if (ids.some((id) => key === `gt_messages_verified_${id}@${branch ?? ''}` || key.startsWith(`gt_messages_verified_${id}@`))) {
           window.localStorage.removeItem(key);
         }
       }
@@ -269,12 +270,13 @@ export default function WorkspaceApp() {
         code?: string;
         repositoryId?: number;
         branch?: string;
+        purgedRepositoryIds?: number[];
       };
 
       if (generation !== loadGeneration.current) return;
       if (!res.ok) {
         if (data.code === ACCESS_CHANGED) {
-          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch);
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch, data.purgedRepositoryIds);
           return;
         }
         throw new Error(data.error || `Failed to load repository (HTTP ${res.status}).`);
@@ -305,11 +307,12 @@ export default function WorkspaceApp() {
         code?: string;
         repositoryId?: number;
         branch?: string;
+        purgedRepositoryIds?: number[];
       };
       if (generation !== loadGeneration.current) return;
       if (!res.ok) {
         if (data.code === ACCESS_CHANGED) {
-          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch);
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch, data.purgedRepositoryIds);
           return;
         }
         throw new Error(data.error || 'Cached repository is no longer available.');
@@ -358,6 +361,7 @@ export default function WorkspaceApp() {
           code?: string;
           repositoryId?: number;
           branch?: string;
+          purgedRepositoryIds?: number[];
         };
         if (visibleRepo.current !== repo.repoKey) return;
         if (!res.ok) {
@@ -448,6 +452,7 @@ export default function WorkspaceApp() {
           code?: string;
           repositoryId?: number;
           branch?: string;
+          purgedRepositoryIds?: number[];
         };
         if (visibleRepo.current !== repo.repoKey) return;
         if (errData.code === ACCESS_CHANGED || errData.code === 'REPO_NOT_LOADED') {

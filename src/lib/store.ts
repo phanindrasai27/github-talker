@@ -40,12 +40,17 @@ export function buildRepoKey(repositoryId: number, branch: string): string {
   return `github:${repositoryId}@${branch}`;
 }
 
-export function purgeRepoName(fullName: string): void {
+export function purgeRepoName(fullName: string): number[] {
   const wanted = fullName.toLowerCase();
   const map = getStoreMap();
+  const purged: number[] = [];
   for (const [key, value] of Array.from(map.entries())) {
-    if (value.metadata.fullName.toLowerCase() === wanted) map.delete(key);
+    if (value.metadata.fullName.toLowerCase() === wanted) {
+      map.delete(key);
+      if (!purged.includes(value.metadata.repositoryId)) purged.push(value.metadata.repositoryId);
+    }
   }
+  return purged;
 }
 
 export function purgeRepoId(repositoryId: number): void {

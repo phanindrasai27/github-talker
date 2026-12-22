@@ -402,8 +402,9 @@ export async function verifyPublicGitHubRepo(
     const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
       headers: getGitHubHeaders(true),
       cache: 'no-store',
-      // A rename answers with a redirect and keeps the repository ID, so one redirect is
-      // followed and the ID comparison below still decides. Anywhere else is refused.
+      // A rename answers with a redirect and keeps the repository ID, so redirects are
+      // followed and the ID comparison below still decides. An answer from another origin
+      // is refused.
       redirect: 'follow',
       signal: AbortSignal.timeout(deadlineMs),
     });
@@ -417,9 +418,17 @@ export async function verifyPublicGitHubRepo(
     if (repoRes.status === 403 && repoRes.headers.get('x-ratelimit-remaining') === '0') {
       throw new RepositoryCheckError('GitHub rate limit prevented a public repository check. Try again later.');
     }
-    // A 403 without the rate-limit header, and a 451, are GitHub refusing this repository
-    // rather than failing to answer, so they are denials: the cached copy goes too.
-    if (repoRes.status === 403 || repoRes.status === 451) {
+    // A 403 that carries retry-after, or says secondary rate limit, is GitHub throttling
+    // us, not evidence about the repository: keep the cache. A plain 403, and a 451, are
+    // GitHub refusing this repository, so those are denials.
+    if (repoRes.status === 403) {
+      const body = await repoRes.text().catch(() => '');
+      if (repoRes.headers.has('retry-after') || /secondary rate limit/i.test(body)) {
+        throw new RepositoryCheckError('GitHub is rate limiting public repository checks. Try again shortly.');
+      }
+      throw new RepositoryAccessError('GitHub refuses to serve this repository to the public. Reload it later or choose another.');
+    }
+    if (repoRes.status === 451) {
       throw new RepositoryAccessError('GitHub refuses to serve this repository to the public. Reload it later or choose another.');
     }
     if (!repoRes.ok) {

@@ -280,3 +280,33 @@ test('a renamed repository keeps its session because the ID is unchanged', async
   assert.equal(fetch.mock.callCount(), 1);
   assert.ok(await getPublicRepo(entry.repoKey));
 });
+
+test('a secondary rate limit keeps the cached session instead of treating it as a denial', async (t) => {
+  memory(t);
+  const other = { ...entry, repoKey: buildRepoKey(fixture.id, 'release'), metadata: { ...metadata, branch: 'release' } };
+  saveRepo(entry);
+  saveRepo(other);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('You have exceeded a secondary rate limit.', { status: 403, headers: { 'retry-after': '60' } }));
+  const res = await getRecent(request(`/api/repos?repoKey=${encodeURIComponent(entry.repoKey)}`));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).code, 'REPO_CHECK_UNAVAILABLE');
+  assert.equal(fetch.mock.callCount(), 1);
+  fetch.mock.restore();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(publicFixture));
+  assert.ok(await getPublicRepo(entry.repoKey));
+  assert.ok(await getPublicRepo(other.repoKey));
+});
+
+test('a redirect that lands on another origin is not trusted', async (t) => {
+  memory(t);
+  saveRepo(entry);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    const res = Response.json(publicFixture);
+    Object.defineProperty(res, 'url', { value: 'https://example.invalid/repos/example-owner/example-repo' });
+    return res;
+  });
+  const res = await getRecent(request(`/api/repos?repoKey=${encodeURIComponent(entry.repoKey)}`));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).code, 'REPO_CHECK_UNAVAILABLE');
+  assert.equal(fetch.mock.callCount(), 1);
+});

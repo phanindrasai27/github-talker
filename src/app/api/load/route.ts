@@ -131,9 +131,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
     }
     if (err instanceof RepositoryAccessError) {
-      if (err.repositoryId) purgeRepoId(err.repositoryId);
-      else if (repoFullName) purgeRepoName(repoFullName);
-      return NextResponse.json({ error: err.message, code: err.code, repositoryId: err.repositoryId, branch: err.branch }, { status: 403 });
+      let purged: number[] = [];
+      if (err.repositoryId) {
+        purgeRepoId(err.repositoryId);
+        purged = [err.repositoryId];
+      } else if (repoFullName) {
+        purged = purgeRepoName(repoFullName);
+      }
+      return NextResponse.json({
+        error: err.message,
+        code: err.code,
+        repositoryId: err.repositoryId,
+        branch: err.branch,
+        purgedRepositoryIds: purged,
+      }, { status: 403 });
     }
     const message =
       err instanceof Error ? err.message : 'Failed to load GitHub repository.';
