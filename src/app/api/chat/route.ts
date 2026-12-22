@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { createChatResponseStream } from '@/lib/gemini';
 import { detectLanguage, fetchSingleRawFile } from '@/lib/github';
 import { chunkFiles, retrieveRelevantChunks } from '@/lib/rag';
-import { getRepo } from '@/lib/store';
+import { getPublicRepo } from '@/lib/store';
 import type { ChatTurn } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const repo = getRepo(repoKey);
+    const repo = await getPublicRepo(repoKey);
     if (!repo) {
       return new Response(
         JSON.stringify({

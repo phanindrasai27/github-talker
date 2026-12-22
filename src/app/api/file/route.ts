@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { detectLanguage, fetchSingleRawFile, toCodeFenceLang } from '@/lib/github';
-import { getRepo } from '@/lib/store';
+import { getPublicRepo } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid file path.' }, { status: 400 });
     }
 
-    const repo = getRepo(repoKey);
+    const repo = await getPublicRepo(repoKey);
     if (!repo) {
       return NextResponse.json(
         { error: 'Repository not loaded in current session.' },

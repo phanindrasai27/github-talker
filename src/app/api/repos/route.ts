@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRepo, listRepos, toLoadedRepoResponse } from '@/lib/store';
+import { getPublicRepo, listRepos, toLoadedRepoResponse } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
   const repoKey = (searchParams.get('repoKey') ?? '').trim();
 
   if (repoKey) {
-    const repo = getRepo(repoKey);
+    const repo = await getPublicRepo(repoKey).catch(() => undefined);
     if (!repo) {
       return NextResponse.json(
         { error: 'Repository not found in memory.' },
@@ -18,5 +18,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(toLoadedRepoResponse(repo));
   }
 
-  return NextResponse.json({ repos: listRepos() });
+  return NextResponse.json({ repos: await listRepos() });
 }

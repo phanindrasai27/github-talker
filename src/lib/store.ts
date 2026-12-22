@@ -1,3 +1,4 @@
+import { verifyPublicGitHubRepo } from './github';
 import type {
   CodeChunk,
   LoadedRepoResponse,
@@ -51,13 +52,24 @@ export function saveRepo(record: StoredRepo): void {
   }
 }
 
-export function getRepo(repoKey: string): StoredRepo | undefined {
+function getRepo(repoKey: string): StoredRepo | undefined {
   return getStoreMap().get(repoKey);
 }
 
-export function listRepos(): RepoSummaryListItem[] {
+export async function getPublicRepo(repoKey: string): Promise<StoredRepo | undefined> {
+  const repo = getRepo(repoKey);
+  if (repo) await verifyPublicGitHubRepo(repo.metadata.owner, repo.metadata.repo);
+  return repo;
+}
+
+export async function listRepos(): Promise<RepoSummaryListItem[]> {
   const items: RepoSummaryListItem[] = [];
-  for (const r of getStoreMap().values()) {
+  const checks = await Promise.allSettled(
+    Array.from(getStoreMap().keys(), (repoKey) => getPublicRepo(repoKey))
+  );
+  for (const check of checks) {
+    if (check.status !== 'fulfilled' || !check.value) continue;
+    const r = check.value;
     items.push({
       repoKey: r.repoKey,
       fullName: r.metadata.fullName,

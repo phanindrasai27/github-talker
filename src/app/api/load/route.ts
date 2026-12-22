@@ -4,7 +4,7 @@ import { fetchGitHubRepoSnapshot, parseGitHubUrl } from '@/lib/github';
 import { chunkFiles, embedRepositoryChunks } from '@/lib/rag';
 import {
   buildRepoKey,
-  getRepo,
+  getPublicRepo,
   saveRepo,
   toLoadedRepoResponse,
 } from '@/lib/store';
@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
     // Return cached repository immediately if branch matches and reload is not forced
     if (!body.forceReload && requestedBranch) {
       const possibleKey = buildRepoKey(parsed.owner, parsed.repo, requestedBranch);
-      const cached = getRepo(possibleKey);
+      const cached = await getPublicRepo(possibleKey);
       if (cached) {
         return NextResponse.json(toLoadedRepoResponse(cached));
       }
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!body.forceReload) {
-      const existing = getRepo(repoKey);
+      const existing = await getPublicRepo(repoKey);
       if (existing && existing.stats.indexedFileCount >= snapshot.files.length) {
         return NextResponse.json(toLoadedRepoResponse(existing));
       }

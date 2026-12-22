@@ -290,18 +290,20 @@ function scoreFilePriority(filePath: string, size: number): number {
   return score;
 }
 
-function getGitHubHeaders(): Record<string, string> {
+function getGitHubHeaders(useToken: boolean): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'GitHub-Talker-Workspace/2.0',
   };
-  if (process.env.GITHUB_TOKEN) {
+  if (useToken && process.env.GITHUB_TOKEN) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   return headers;
 }
 
 interface GitHubRepoApiResponse {
+  visibility?: string;
+  private?: boolean;
   name: string;
   full_name: string;
   html_url: string;
@@ -327,23 +329,12 @@ interface GitHubTreeApiResponse {
   truncated?: boolean;
 }
 
-export async function fetchGitHubRepoSnapshot(params: {
-  owner: string;
-  repo: string;
-  branch?: string;
-  maxFiles?: number;
-}): Promise<{
-  metadata: RepoMetadata;
-  tree: TreeItem[];
-  files: Array<{ path: string; language: string; content: string; size: number }>;
-  languageStats: Record<string, LanguageStat>;
-}> {
-  const { owner, repo } = params;
-  const maxFiles = Math.min(Math.max(params.maxFiles ?? 60, 15), 100);
-  const headers = getGitHubHeaders();
-
-  const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}`, {
-    headers,
+export async function verifyPublicGitHubRepo(
+  owner: string,
+  repo: string
+): Promise<GitHubRepoApiResponse> {
+  const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+    headers: getGitHubHeaders(true),
     cache: 'no-store',
   });
 
@@ -365,12 +356,33 @@ export async function fetchGitHubRepoSnapshot(params: {
     throw new Error(`GitHub API error (${repoRes.status}) while loading ${owner}/${repo}.`);
   }
 
-  const repoData = (await repoRes.json()) as GitHubRepoApiResponse;
+  const repoData = (await repoRes.json()) as GitHubRepoApiResponse | null;
+  if (repoData?.visibility !== 'public' || repoData.private !== false) {
+    throw new Error('Only public GitHub repositories with confirmed visibility can be loaded.');
+  }
+  return repoData;
+
+}
+
+export async function fetchGitHubRepoSnapshot(params: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  maxFiles?: number;
+}): Promise<{
+  metadata: RepoMetadata;
+  tree: TreeItem[];
+  files: Array<{ path: string; language: string; content: string; size: number }>;
+  languageStats: Record<string, LanguageStat>;
+}> {
+  const { owner, repo } = params;
+  const maxFiles = Math.min(Math.max(params.maxFiles ?? 60, 15), 100);
+  const repoData = await verifyPublicGitHubRepo(owner, repo);
   const targetBranch = params.branch?.trim() || repoData.default_branch || 'main';
 
   const treeRes = await fetch(
     `${GITHUB_API_BASE}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(targetBranch)}?recursive=1`,
-    { headers, cache: 'no-store' }
+    { headers: getGitHubHeaders(false), cache: 'no-store' }
   );
 
   if (treeRes.status === 404) {
@@ -430,7 +442,7 @@ export async function fetchGitHubRepoSnapshot(params: {
     const results = await Promise.all(
       batch.map(async (item) => {
         try {
-          const content = await fetchSingleRawFile(
+          const content = await fetchRawFile(
             repoData.owner.login,
             repoData.name,
             targetBranch,
@@ -495,6 +507,17 @@ export async function fetchGitHubRepoSnapshot(params: {
 }
 
 export async function fetchSingleRawFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  filePath: string
+): Promise<string | null> {
+  const verified = await verifyPublicGitHubRepo(owner, repo);
+  return fetchRawFile(verified.owner.login, verified.name, branch, filePath);
+}
+
+// The snapshot verifies metadata once, and raw reads never send the token.
+async function fetchRawFile(
   owner: string,
   repo: string,
   branch: string,
