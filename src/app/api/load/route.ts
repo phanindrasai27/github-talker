@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRepoSummary } from '@/lib/gemini';
-import { fetchGitHubRepoSnapshot, parseGitHubUrl } from '@/lib/github';
+import { fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
 import { chunkFiles, embedRepositoryChunks } from '@/lib/rag';
 import {
   buildRepoKey,
@@ -28,7 +28,8 @@ export async function POST(request: NextRequest) {
 
     // Return cached repository immediately if branch matches and reload is not forced
     if (!body.forceReload && requestedBranch) {
-      const possibleKey = buildRepoKey(parsed.owner, parsed.repo, requestedBranch);
+      const verified = await verifyPublicGitHubRepo(parsed.owner, parsed.repo);
+      const possibleKey = buildRepoKey(verified.id, requestedBranch);
       const cached = await getPublicRepo(possibleKey);
       if (cached) {
         return NextResponse.json(toLoadedRepoResponse(cached));
@@ -43,8 +44,7 @@ export async function POST(request: NextRequest) {
     });
 
     const repoKey = buildRepoKey(
-      snapshot.metadata.owner,
-      snapshot.metadata.repo,
+      snapshot.metadata.repositoryId,
       snapshot.metadata.branch
     );
 
@@ -74,9 +74,11 @@ export async function POST(request: NextRequest) {
       content: f.content,
     }));
 
-    // Run semantic embedding and structured architecture summary concurrently
+    const { owner, repo, repositoryId } = snapshot.metadata;
+    // Check again after all indexing reads and immediately before the provider calls.
+    await requireSamePublicRepo(owner, repo, repositoryId);
     const [embeddedChunks, summary] = await Promise.all([
-      embedRepositoryChunks(chunks),
+      embedRepositoryChunks(chunks, snapshot.metadata),
       generateRepoSummary({
         metadata: snapshot.metadata,
         treePaths: snapshot.tree.map((t) => t.path),
@@ -108,9 +110,11 @@ export async function POST(request: NextRequest) {
       loadedAt: Date.now(),
     };
 
+    await requireSamePublicRepo(owner, repo, repositoryId);
     saveRepo(record);
     return NextResponse.json(toLoadedRepoResponse(record));
   } catch (err: unknown) {
+    if (err instanceof RepositoryAccessError) return NextResponse.json({ error: err.message, code: err.code }, { status: 403 });
     const message =
       err instanceof Error ? err.message : 'Failed to load GitHub repository.';
     const lower = message.toLowerCase();

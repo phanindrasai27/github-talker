@@ -1,4 +1,4 @@
-import { verifyPublicGitHubRepo } from './github';
+import { RepositoryAccessError, requireSamePublicRepo } from './github';
 import type {
   CodeChunk,
   LoadedRepoResponse,
@@ -24,21 +24,37 @@ const MAX_REPOS_IN_MEMORY = 12;
 
 declare global {
   var __githubTalkerStore: Map<string, StoredRepo> | undefined;
+  var __githubTalkerVerifiedStore: Map<string, StoredRepo> | undefined;
 }
 
 function getStoreMap(): Map<string, StoredRepo> {
-  if (!globalThis.__githubTalkerStore) {
-    globalThis.__githubTalkerStore = new Map<string, StoredRepo>();
+  // Old records were keyed by owner/name and are not safe to reuse.
+  globalThis.__githubTalkerStore?.clear();
+  if (!globalThis.__githubTalkerVerifiedStore) {
+    globalThis.__githubTalkerVerifiedStore = new Map<string, StoredRepo>();
   }
-  return globalThis.__githubTalkerStore;
+  return globalThis.__githubTalkerVerifiedStore;
 }
 
-export function buildRepoKey(owner: string, repo: string, branch: string): string {
-  return `${owner.toLowerCase()}/${repo.toLowerCase()}@${branch}`;
+export function buildRepoKey(repositoryId: number, branch: string): string {
+  return `github:${repositoryId}@${branch}`;
+}
+
+export async function revalidateStoredRepo(repo: StoredRepo): Promise<void> {
+  try {
+    await requireSamePublicRepo(repo.metadata.owner, repo.metadata.repo, repo.metadata.repositoryId);
+  } catch (err) {
+    getStoreMap().delete(repo.repoKey);
+    throw err;
+  }
 }
 
 export function saveRepo(record: StoredRepo): void {
   const map = getStoreMap();
+  for (const [key, old] of map) {
+    if (old.metadata.fullName.toLowerCase() === record.metadata.fullName.toLowerCase() &&
+        old.metadata.repositoryId !== record.metadata.repositoryId) map.delete(key);
+  }
   if (map.has(record.repoKey)) {
     map.delete(record.repoKey);
   }
@@ -58,7 +74,14 @@ function getRepo(repoKey: string): StoredRepo | undefined {
 
 export async function getPublicRepo(repoKey: string): Promise<StoredRepo | undefined> {
   const repo = getRepo(repoKey);
-  if (repo) await verifyPublicGitHubRepo(repo.metadata.owner, repo.metadata.repo);
+  if (repo) {
+    if (!Number.isSafeInteger(repo.metadata.repositoryId) || !/^[a-f0-9]{40}$/i.test(repo.metadata.commitSha ?? '') ||
+        repo.repoKey !== buildRepoKey(repo.metadata.repositoryId, repo.metadata.branch)) {
+      getStoreMap().delete(repoKey);
+      throw new RepositoryAccessError('An old repository session was removed. Reload it to continue.');
+    }
+    await revalidateStoredRepo(repo);
+  }
   return repo;
 }
 

@@ -1,4 +1,6 @@
 export interface RepoMetadata {
+  repositoryId: number;
+  commitSha: string;
   owner: string;
   repo: string;
   fullName: string;
