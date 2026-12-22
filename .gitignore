@@ -1,5 +1,7 @@
 # Node / Next.js
 node_modules/
+*.tsbuildinfo
+backend/venv/
 .next/
 out/
 npm-debug.log*

@@ -1,8 +1,8 @@
 import { NextRequest } from 'next/server';
 import { createChatResponseStream } from '@/lib/gemini';
-import { detectLanguage, fetchSingleRawFile } from '@/lib/github';
+import { detectLanguage, fetchSingleRawFile, RepositoryAccessError, RepositoryCheckError, treeContainsFile } from '@/lib/github';
 import { chunkFiles, retrieveRelevantChunks } from '@/lib/rag';
-import { getRepo } from '@/lib/store';
+import { getPublicRepo, revalidateStoredRepo } from '@/lib/store';
 import type { ChatTurn } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -13,12 +13,14 @@ export async function POST(request: NextRequest) {
       repoKey?: string;
       question?: string;
       history?: ChatTurn[];
+      historyRepositoryId?: number;
+      historyBranch?: string;
       focusedFile?: string;
     };
 
     const repoKey = (body.repoKey ?? '').trim();
     const question = (body.question ?? '').trim();
-    const history = Array.isArray(body.history) ? body.history : [];
+
     const focusedFile = body.focusedFile?.trim() || undefined;
 
     if (!repoKey || !question) {
@@ -28,7 +30,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const repo = getRepo(repoKey);
+    const repo = await getPublicRepo(repoKey);
     if (!repo) {
       return new Response(
         JSON.stringify({
@@ -40,16 +42,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If the user focused a file that wasn't part of the initial top-N index, load and chunk it on-demand
+    if (focusedFile && !treeContainsFile(repo.tree, focusedFile)) {
+      return Response.json({ error: 'The focused file is not in the verified repository tree.' }, { status: 400 });
+    }
+    const history =
+      body.historyRepositoryId === repo.metadata.repositoryId &&
+      body.historyBranch === repo.metadata.branch &&
+      Array.isArray(body.history)
+        ? body.history
+        : [];
+    // If the user focused a file that was not indexed initially, load it at the verified commit.
     let activeChunks = repo.chunks;
     if (focusedFile && !repo.files.has(focusedFile)) {
       const fetched = await fetchSingleRawFile(
-        repo.metadata.owner,
-        repo.metadata.repo,
-        repo.metadata.branch,
+        repo.metadata,
+        repo.tree,
         focusedFile
       );
       if (fetched !== null) {
+        await revalidateStoredRepo(repo);
         const language = detectLanguage(focusedFile);
         repo.files.set(focusedFile, { content: fetched, language });
         const { chunks: extraChunks } = chunkFiles([
@@ -60,8 +71,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    await revalidateStoredRepo(repo);
     const sources = await retrieveRelevantChunks({
       chunks: activeChunks,
+      metadata: repo.metadata,
       query: question,
       focusedFile,
       topK: 6,
@@ -78,8 +91,7 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          sendEvent({ type: 'sources', sources });
-
+          await revalidateStoredRepo(repo);
           const geminiStream = await createChatResponseStream({
             metadata: repo.metadata,
             summaryOverview: `${repo.summary.overview}\n\n${repo.summary.architecture}`,
@@ -90,6 +102,8 @@ export async function POST(request: NextRequest) {
             focusedFile,
           });
 
+          await revalidateStoredRepo(repo);
+          sendEvent({ type: 'sources', sources });
           for await (const chunk of geminiStream) {
             const text = chunk.text;
             if (text) {
@@ -103,7 +117,13 @@ export async function POST(request: NextRequest) {
             err instanceof Error
               ? err.message
               : 'Failed to generate a response from Gemini.';
-          sendEvent({ type: 'error', message });
+          sendEvent({
+            type: 'error',
+            message,
+            code: err instanceof RepositoryAccessError ? err.code : undefined,
+            repositoryId: err instanceof RepositoryAccessError ? err.repositoryId : undefined,
+            branch: err instanceof RepositoryAccessError ? err.branch : undefined,
+          });
         } finally {
           controller.close();
         }
@@ -118,6 +138,8 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof RepositoryAccessError) return Response.json({ error: err.message, code: err.code, repositoryId: err.repositoryId, branch: err.branch }, { status: 403 });
+    if (err instanceof RepositoryCheckError) return Response.json({ error: err.message, code: err.code }, { status: 503 });
     const message =
       err instanceof Error ? err.message : 'Unexpected server error.';
     return new Response(JSON.stringify({ error: message }), {

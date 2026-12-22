@@ -33,6 +33,12 @@ import type {
 
 type WorkspaceTab = 'chat' | 'architecture' | 'files';
 
+const ACCESS_CHANGED = 'REPO_ACCESS_CHANGED';
+
+function messageStorageKey(repository: LoadedRepoResponse): string {
+  return `gt_messages_verified_${repository.metadata.repositoryId}@${repository.metadata.branch}`;
+}
+
 const LOADING_STAGES = [
   'Fetching repository metadata and file tree from GitHub...',
   'Downloading priority source files and documentation...',
@@ -77,12 +83,53 @@ export default function WorkspaceApp() {
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const visibleRepo = useRef<string | null>(null);
+  const loadGeneration = useRef(0);
+
+  const clearDeniedRepo = useCallback(
+    (message: string, repositoryId?: number, branch?: string, purgedIds?: number[]) => {
+    ++loadGeneration.current;
+    visibleRepo.current = null;
+    try {
+      const exact = repositoryId ? `gt_messages_verified_${repositoryId}@${branch ?? ''}` : null;
+      for (let index = window.localStorage.length - 1; index >= 0; index--) {
+        const key = window.localStorage.key(index);
+        if (!key?.startsWith('gt_messages_verified_')) continue;
+        const ids = repositoryId === undefined ? (purgedIds ?? []) : [repositoryId];
+        if (ids.some((id) => key === `gt_messages_verified_${id}@${branch ?? ''}` || key.startsWith(`gt_messages_verified_${id}@`))) {
+          window.localStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Storage may be disabled.
+    }
+    abortRef.current?.abort();
+    setRepo(null);
+    setMessages([]);
+    setActiveSources([]);
+    setActiveFile(null);
+    setSelectedFilePath(null);
+    setFocusedFile(null);
+    setHighlightRange(null);
+    setRecentRepos([]);
+    setIsLoadingRepo(false);
+    setQuestion('');
+    setLoadError(message);
+    },
+    []
+  );
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync theme with <html> class and localStorage
   useEffect(() => {
     try {
+      for (let index = window.localStorage.length - 1; index >= 0; index--) {
+        const key = window.localStorage.key(index);
+        if (key?.startsWith('gt_messages_') && !key.startsWith('gt_messages_verified_')) {
+          window.localStorage.removeItem(key);
+        }
+      }
       const saved = window.localStorage.getItem('gt_theme');
       if (saved === 'light' || saved === 'dark') {
         setTheme(saved);
@@ -142,7 +189,7 @@ export default function WorkspaceApp() {
     if (!repo) return;
     try {
       window.localStorage.setItem(
-        `gt_messages_${repo.repoKey}`,
+        messageStorageKey(repo),
         JSON.stringify(messages)
       );
     } catch {
@@ -163,6 +210,12 @@ export default function WorkspaceApp() {
   }, [repo]);
 
   const hydrateLoadedRepo = useCallback((loaded: LoadedRepoResponse) => {
+    if (!Number.isSafeInteger(loaded.metadata?.repositoryId) || loaded.metadata.repositoryId <= 0) {
+      clearDeniedRepo('The repository identity could not be confirmed. Reload it to continue.');
+      return;
+    }
+    visibleRepo.current = loaded.repoKey;
+    abortRef.current?.abort();
     setRepo(loaded);
     setActiveWorkspaceTab('chat');
     setActiveFile(null);
@@ -174,7 +227,7 @@ export default function WorkspaceApp() {
     setInspectorTab('context');
 
     try {
-      const saved = window.localStorage.getItem(`gt_messages_${loaded.repoKey}`);
+      const saved = window.localStorage.getItem(messageStorageKey(loaded));
       if (saved) {
         const parsed = JSON.parse(saved) as ChatMessage[];
         if (Array.isArray(parsed)) {
@@ -192,7 +245,7 @@ export default function WorkspaceApp() {
 
     setMessages([]);
     setActiveSources([]);
-  }, []);
+  }, [clearDeniedRepo]);
 
   const handleLoadRepo = async (params: {
     repoUrl: string;
@@ -200,6 +253,7 @@ export default function WorkspaceApp() {
     maxFiles: number;
     forceReload?: boolean;
   }) => {
+    const generation = ++loadGeneration.current;
     setIsLoadingRepo(true);
     setLoadError(null);
     setLoadingStageIndex(0);
@@ -213,9 +267,18 @@ export default function WorkspaceApp() {
 
       const data = (await res.json()) as LoadedRepoResponse & {
         error?: string;
+        code?: string;
+        repositoryId?: number;
+        branch?: string;
+        purgedRepositoryIds?: number[];
       };
 
+      if (generation !== loadGeneration.current) return;
       if (!res.ok) {
+        if (data.code === ACCESS_CHANGED) {
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch, data.purgedRepositoryIds);
+          return;
+        }
         throw new Error(data.error || `Failed to load repository (HTTP ${res.status}).`);
       }
 
@@ -231,6 +294,7 @@ export default function WorkspaceApp() {
   };
 
   const handleSelectCachedRepo = async (repoKey: string) => {
+    const generation = ++loadGeneration.current;
     setIsLoadingRepo(true);
     setLoadError(null);
     try {
@@ -240,8 +304,17 @@ export default function WorkspaceApp() {
       );
       const data = (await res.json()) as LoadedRepoResponse & {
         error?: string;
+        code?: string;
+        repositoryId?: number;
+        branch?: string;
+        purgedRepositoryIds?: number[];
       };
+      if (generation !== loadGeneration.current) return;
       if (!res.ok) {
+        if (data.code === ACCESS_CHANGED) {
+          clearDeniedRepo(data.error || 'Repository access was lost.', data.repositoryId, data.branch, data.purgedRepositoryIds);
+          return;
+        }
         throw new Error(data.error || 'Cached repository is no longer available.');
       }
       hydrateLoadedRepo(data);
@@ -276,10 +349,7 @@ export default function WorkspaceApp() {
         setInspectorTab('file');
       }
 
-      if (activeFile?.path === filePath) {
-        return;
-      }
-
+      setActiveFile(null);
       setFileLoading(true);
       try {
         const res = await fetch(
@@ -288,8 +358,17 @@ export default function WorkspaceApp() {
         );
         const data = (await res.json()) as ActiveFileContent & {
           error?: string;
+          code?: string;
+          repositoryId?: number;
+          branch?: string;
+          purgedRepositoryIds?: number[];
         };
+        if (visibleRepo.current !== repo.repoKey) return;
         if (!res.ok) {
+          if (data.code === ACCESS_CHANGED) {
+            clearDeniedRepo(data.error || 'Repository session is unavailable.', data.repositoryId, data.branch);
+            return;
+          }
           throw new Error(data.error || 'Failed to load file.');
         }
         setActiveFile(data);
@@ -301,7 +380,7 @@ export default function WorkspaceApp() {
         setFileLoading(false);
       }
     },
-    [repo, activeFile?.path, activeWorkspaceTab]
+    [repo, activeWorkspaceTab, clearDeniedRepo]
   );
 
   const handleSendQuestion = async (
@@ -360,6 +439,8 @@ export default function WorkspaceApp() {
           repoKey: repo.repoKey,
           question: text,
           history: historyPayload,
+          historyRepositoryId: repo.metadata.repositoryId,
+          historyBranch: repo.metadata.branch,
           focusedFile: targetFocus,
         }),
         signal: controller.signal,
@@ -369,9 +450,14 @@ export default function WorkspaceApp() {
         const errData = (await res.json().catch(() => ({}))) as {
           error?: string;
           code?: string;
+          repositoryId?: number;
+          branch?: string;
+          purgedRepositoryIds?: number[];
         };
-        if (errData.code === 'REPO_NOT_LOADED') {
-          setNeedsReindex(true);
+        if (visibleRepo.current !== repo.repoKey) return;
+        if (errData.code === ACCESS_CHANGED || errData.code === 'REPO_NOT_LOADED') {
+          clearDeniedRepo(errData.error || 'Repository session is unavailable.', errData.repositoryId, errData.branch);
+          return;
         }
         throw new Error(
           errData.error || `Chat request failed (HTTP ${res.status}).`
@@ -389,6 +475,7 @@ export default function WorkspaceApp() {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
+        if (visibleRepo.current !== repo.repoKey) return;
         buffer += decoder.decode(value, { stream: true });
 
         const events = buffer.split('\n\n');
@@ -408,6 +495,9 @@ export default function WorkspaceApp() {
             sources?: RetrievedSource[];
             text?: string;
             message?: string;
+            code?: string;
+            repositoryId?: number;
+            branch?: string;
           };
 
           if (payload.type === 'sources' && Array.isArray(payload.sources)) {
@@ -427,11 +517,16 @@ export default function WorkspaceApp() {
               )
             );
           } else if (payload.type === 'error') {
+            if (payload.code === ACCESS_CHANGED) {
+              clearDeniedRepo(payload.message || 'Repository access was lost.', payload.repositoryId, payload.branch);
+              return;
+            }
             throw new Error(payload.message || 'Streaming generation failed.');
           }
         }
       }
     } catch (err: unknown) {
+      if (visibleRepo.current !== repo.repoKey) return;
       if (err instanceof Error && err.name === 'AbortError') {
         setMessages((prev) =>
           prev.map((m) =>
@@ -453,8 +548,10 @@ export default function WorkspaceApp() {
         );
       }
     } finally {
-      setIsStreaming(false);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        setIsStreaming(false);
+        abortRef.current = null;
+      }
     }
   };
 

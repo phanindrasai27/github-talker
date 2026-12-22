@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRepoSummary } from '@/lib/gemini';
-import { fetchGitHubRepoSnapshot, parseGitHubUrl } from '@/lib/github';
+import { fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, RepositoryCheckError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
 import { chunkFiles, embedRepositoryChunks } from '@/lib/rag';
 import {
   buildRepoKey,
-  getRepo,
+  getPublicRepo,
+  purgeRepoId,
+  purgeRepoName,
   saveRepo,
   toLoadedRepoResponse,
 } from '@/lib/store';
@@ -12,6 +14,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
+  let repoFullName = '';
   try {
     const body = (await request.json()) as {
       repoUrl?: string;
@@ -23,13 +26,24 @@ export async function POST(request: NextRequest) {
 
     const rawUrl = (body.repoUrl ?? body.repo_url ?? '').trim();
     const parsed = parseGitHubUrl(rawUrl);
+    repoFullName = `${parsed.owner}/${parsed.repo}`;
     const requestedBranch = body.branch?.trim() || parsed.branch;
     const maxFiles = typeof body.maxFiles === 'number' ? body.maxFiles : 60;
 
     // Return cached repository immediately if branch matches and reload is not forced
     if (!body.forceReload && requestedBranch) {
-      const possibleKey = buildRepoKey(parsed.owner, parsed.repo, requestedBranch);
-      const cached = getRepo(possibleKey);
+      let verified;
+      try {
+        verified = await verifyPublicGitHubRepo(parsed.owner, parsed.repo);
+      } catch (err) {
+        if (err instanceof RepositoryAccessError) {
+          if (err.repositoryId) purgeRepoId(err.repositoryId);
+          else purgeRepoName(`${parsed.owner}/${parsed.repo}`);
+        }
+        throw err;
+      }
+      const possibleKey = buildRepoKey(verified.id, requestedBranch);
+      const cached = await getPublicRepo(possibleKey);
       if (cached) {
         return NextResponse.json(toLoadedRepoResponse(cached));
       }
@@ -43,13 +57,12 @@ export async function POST(request: NextRequest) {
     });
 
     const repoKey = buildRepoKey(
-      snapshot.metadata.owner,
-      snapshot.metadata.repo,
+      snapshot.metadata.repositoryId,
       snapshot.metadata.branch
     );
 
     if (!body.forceReload) {
-      const existing = getRepo(repoKey);
+      const existing = await getPublicRepo(repoKey);
       if (existing && existing.stats.indexedFileCount >= snapshot.files.length) {
         return NextResponse.json(toLoadedRepoResponse(existing));
       }
@@ -74,9 +87,11 @@ export async function POST(request: NextRequest) {
       content: f.content,
     }));
 
-    // Run semantic embedding and structured architecture summary concurrently
+    const { owner, repo, repositoryId } = snapshot.metadata;
+    // Check again after all indexing reads and immediately before the provider calls.
+    await requireSamePublicRepo(owner, repo, repositoryId);
     const [embeddedChunks, summary] = await Promise.all([
-      embedRepositoryChunks(chunks),
+      embedRepositoryChunks(chunks, snapshot.metadata),
       generateRepoSummary({
         metadata: snapshot.metadata,
         treePaths: snapshot.tree.map((t) => t.path),
@@ -108,9 +123,29 @@ export async function POST(request: NextRequest) {
       loadedAt: Date.now(),
     };
 
+    await requireSamePublicRepo(owner, repo, repositoryId);
     saveRepo(record);
     return NextResponse.json(toLoadedRepoResponse(record));
   } catch (err: unknown) {
+    if (err instanceof RepositoryCheckError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: 503 });
+    }
+    if (err instanceof RepositoryAccessError) {
+      let purged: number[] = [];
+      if (err.repositoryId) {
+        purgeRepoId(err.repositoryId);
+        purged = [err.repositoryId];
+      } else if (repoFullName) {
+        purged = purgeRepoName(repoFullName);
+      }
+      return NextResponse.json({
+        error: err.message,
+        code: err.code,
+        repositoryId: err.repositoryId,
+        branch: err.branch,
+        purgedRepositoryIds: purged,
+      }, { status: 403 });
+    }
     const message =
       err instanceof Error ? err.message : 'Failed to load GitHub repository.';
     const lower = message.toLowerCase();

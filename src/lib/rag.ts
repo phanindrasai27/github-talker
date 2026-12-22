@@ -1,6 +1,6 @@
 import { embedTexts } from './gemini';
-import { toCodeFenceLang } from './github';
-import type { CodeChunk, RetrievedSource } from './types';
+import { RepositoryAccessError, toCodeFenceLang } from './github';
+import type { CodeChunk, RepoMetadata, RetrievedSource } from './types';
 
 const CHUNK_LINES = 85;
 const OVERLAP_LINES = 15;
@@ -72,7 +72,7 @@ function cosineSimilarity(a: number[], b: number[]): number {
   return dot;
 }
 
-export async function embedRepositoryChunks(chunks: CodeChunk[]): Promise<number> {
+export async function embedRepositoryChunks(chunks: CodeChunk[], metadata: RepoMetadata): Promise<number> {
   if (chunks.length === 0) return 0;
 
   // Pick representative chunks evenly across files up to MAX_EMBEDDED_CHUNKS
@@ -103,7 +103,7 @@ export async function embedRepositoryChunks(chunks: CodeChunk[]): Promise<number
   });
 
   try {
-    const vectors = await embedTexts(inputs);
+    const vectors = await embedTexts(inputs, metadata);
     let embeddedCount = 0;
     for (let i = 0; i < indicesToEmbed.length; i++) {
       const vec = vectors[i];
@@ -114,6 +114,7 @@ export async function embedRepositoryChunks(chunks: CodeChunk[]): Promise<number
     }
     return embeddedCount;
   } catch (err) {
+    if (err instanceof RepositoryAccessError) throw err;
     console.warn('[GitHub Talker] Embedding batch skipped, using lexical retrieval fallback:', err);
     return 0;
   }
@@ -177,10 +178,11 @@ function lexicalScore(chunk: CodeChunk, queryTokens: string[], rawQueryLower: st
 export async function retrieveRelevantChunks(params: {
   chunks: CodeChunk[];
   query: string;
+  metadata: RepoMetadata;
   focusedFile?: string;
   topK?: number;
 }): Promise<RetrievedSource[]> {
-  const { chunks, query, focusedFile, topK = 6 } = params;
+  const { chunks, query, metadata, focusedFile, topK = 6 } = params;
   if (chunks.length === 0) return [];
 
   const hasEmbeddings = chunks.some((c) => c.embedding && c.embedding.length > 0);
@@ -188,11 +190,12 @@ export async function retrieveRelevantChunks(params: {
 
   if (hasEmbeddings) {
     try {
-      const [vec] = await embedTexts([query]);
+      const [vec] = await embedTexts([query], metadata);
       if (vec && vec.length > 0) {
         queryVector = normalizeVector(vec);
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof RepositoryAccessError) throw err;
       queryVector = null;
     }
   }

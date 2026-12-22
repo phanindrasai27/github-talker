@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { ChatTurn, RepoMetadata, RepoSummary, RetrievedSource } from './types';
+import { requireSamePublicRepo } from './github';
 
 export const GENERATION_MODEL = 'gemini-4-hydrogen';
 export const EMBEDDING_MODEL = 'gemini-embedding-2';
@@ -55,7 +56,14 @@ export async function withRetry<T>(
   throw lastError;
 }
 
-export async function embedTexts(texts: string[]): Promise<number[][]> {
+async function withPublicRepo<T>(metadata: RepoMetadata, operation: () => Promise<T>): Promise<T> {
+  return withRetry(async () => {
+    await requireSamePublicRepo(metadata.owner, metadata.repo, metadata.repositoryId);
+    return operation();
+  });
+}
+
+export async function embedTexts(texts: string[], metadata: RepoMetadata): Promise<number[][]> {
   if (texts.length === 0) return [];
   const ai = getGeminiClient();
   const batchSize = 20;
@@ -63,7 +71,7 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
 
   for (let i = 0; i < texts.length; i += batchSize) {
     const batch = texts.slice(i, i + batchSize).map((t) => t.slice(0, 6000));
-    const response = await withRetry(() =>
+    const response = await withPublicRepo(metadata, () =>
       ai.models.embedContent({
         model: EMBEDDING_MODEL,
         contents: batch,
@@ -110,7 +118,7 @@ Produce a concise, high-signal technical architectural analysis of this exact co
 - For keyFiles, only list real file paths that exist in the tree above, with a crisp 1-sentence role for each (5 to 8 files).
 - For suggestedQuestions, write 4 specific, insightful developer questions tailored to this repository's real architecture and files (under 14 words each).`;
 
-  const response = await withRetry(() =>
+  const response = await withPublicRepo(metadata, () =>
     ai.models.generateContent({
       model: GENERATION_MODEL,
       contents: prompt,
@@ -253,7 +261,7 @@ Guidelines:
 
   const userTurnContent = `${focusNote}Retrieved Code Context:\n${formattedSources}\n\nDeveloper Question:\n${question}`;
 
-  return withRetry(() =>
+  return withPublicRepo(metadata, () =>
     ai.models.generateContentStream({
       model: GENERATION_MODEL,
       contents: [

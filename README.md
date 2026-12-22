@@ -26,9 +26,11 @@ A full-stack codebase intelligence workspace that lets you ingest, explore, and 
 2. Configure environment variables in `.env.local`:
    ```bash
    GEMINI_API_KEY=your_gemini_api_key
-   # Optional: increases GitHub REST API rate limits
+   # Optional: public-read-only GitHub credential for metadata requests
    GITHUB_TOKEN=your_github_token
    ```
+
+   Use no GitHub token or a read-only credential limited to public resources. In an older checkout without the visibility check, a token that can read private repositories can allow private repository information to reach the model provider. This version refuses private, internal, or unknown visibility before indexing. Repository tree and file requests do not carry the token. Files are read at a verified commit, and cached sessions are checked against GitHub's immutable repository ID. If a change in visibility or identity is detected, the app clears the affected session on a later request that reads the cached session. A cached session is a snapshot of the commit it was indexed at, and file links point at that commit. This cannot recall content already shown in the browser or sent to a provider.
 
 3. Start the development server on port 3000:
    ```bash

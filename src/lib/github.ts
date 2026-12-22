@@ -290,18 +290,21 @@ function scoreFilePriority(filePath: string, size: number): number {
   return score;
 }
 
-function getGitHubHeaders(): Record<string, string> {
+function getGitHubHeaders(useToken: boolean): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'GitHub-Talker-Workspace/2.0',
   };
-  if (process.env.GITHUB_TOKEN) {
+  if (useToken && process.env.GITHUB_TOKEN) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   return headers;
 }
 
 interface GitHubRepoApiResponse {
+  id: number;
+  visibility?: string;
+  private?: boolean;
   name: string;
   full_name: string;
   html_url: string;
@@ -327,6 +330,124 @@ interface GitHubTreeApiResponse {
   truncated?: boolean;
 }
 
+export class RepositoryAccessError extends Error {
+  readonly code = 'REPO_ACCESS_CHANGED';
+  readonly repositoryId?: number;
+  readonly branch?: string;
+
+  constructor(message: string, repositoryId?: number, branch?: string) {
+    super(message);
+    this.repositoryId = repositoryId;
+    this.branch = branch;
+  }
+}
+
+// GitHub could not be asked, or answered ambiguously. Serving stops, but the cached
+// record is kept: a 503 or a timeout is not evidence that the repository changed.
+export class RepositoryCheckError extends Error {
+  readonly code = 'REPO_CHECK_UNAVAILABLE';
+}
+
+export function isSafeRelativeFilePath(value: string): boolean {
+  return !/[\\\x00-\x1f\x7f]/.test(value) &&
+    value.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+export function isSafeGitRef(value: string): boolean {
+  return isSafeRelativeFilePath(value) && value !== '@' && !value.startsWith('-') &&
+    !value.includes('..') && !value.includes('@{') && !/[\x00-\x20~^:?*\[]/.test(value) &&
+    !value.endsWith('.') && value.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
+export function treeContainsFile(tree: TreeItem[], path: string): boolean {
+  return isSafeRelativeFilePath(path) && tree.some((item) => item.type === 'blob' && item.path === path);
+}
+
+function isRepositorySegment(value: string): boolean {
+  return /^[A-Za-z0-9_.-]+$/.test(value) && value !== '.' && value !== '..';
+}
+
+export async function requireSamePublicRepo(
+  owner: string,
+  repo: string,
+  repositoryId: number,
+  branch?: string
+): Promise<void> {
+  if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+    throw new RepositoryAccessError('Repository identity could not be confirmed. Reload it to continue.');
+  }
+  let verified: GitHubRepoApiResponse;
+  try {
+    verified = await verifyPublicGitHubRepo(owner, repo);
+  } catch (err) {
+    // The caller always knows which session it was checking, so a denial carries that
+    // identity even though the check itself could not resolve it on a 404.
+    if (err instanceof RepositoryAccessError) throw new RepositoryAccessError(err.message, repositoryId, branch);
+    throw err;
+  }
+  if (verified.id !== repositoryId) {
+    throw new RepositoryAccessError('The repository at this name changed. Reload it to start a new session.', repositoryId, branch);
+  }
+}
+
+export async function verifyPublicGitHubRepo(
+  owner: string,
+  repo: string,
+  deadlineMs = 5000
+): Promise<GitHubRepoApiResponse> {
+  if (!isRepositorySegment(owner) || !isRepositorySegment(repo)) {
+    throw new RepositoryAccessError('Repository identity could not be confirmed.');
+  }
+  try {
+    const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+      headers: getGitHubHeaders(true),
+      cache: 'no-store',
+      // A rename answers with a redirect and keeps the repository ID, so redirects are
+      // followed and the ID comparison below still decides. An answer from another origin
+      // is refused.
+      redirect: 'follow',
+      signal: AbortSignal.timeout(deadlineMs),
+    });
+    if (new URL(repoRes.url || `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`).origin !== GITHUB_API_BASE) {
+      throw new RepositoryCheckError('GitHub answered from an unexpected address. Try again later.');
+    }
+
+    if (repoRes.status === 404) {
+      throw new RepositoryAccessError('This repository is no longer available to the public. Reload it later or choose another.');
+    }
+    if (repoRes.status === 403 && repoRes.headers.get('x-ratelimit-remaining') === '0') {
+      throw new RepositoryCheckError('GitHub rate limit prevented a public repository check. Try again later.');
+    }
+    // A 403 that carries retry-after, or says secondary rate limit, is GitHub throttling
+    // us, not evidence about the repository: keep the cache. A plain 403, and a 451, are
+    // GitHub refusing this repository, so those are denials.
+    if (repoRes.status === 403) {
+      const body = await repoRes.text().catch(() => '');
+      if (repoRes.headers.has('retry-after') || /secondary rate limit/i.test(body)) {
+        throw new RepositoryCheckError('GitHub is rate limiting public repository checks. Try again shortly.');
+      }
+      throw new RepositoryAccessError('GitHub refuses to serve this repository to the public. Reload it later or choose another.');
+    }
+    if (repoRes.status === 451) {
+      throw new RepositoryAccessError('GitHub refuses to serve this repository to the public. Reload it later or choose another.');
+    }
+    if (!repoRes.ok) {
+      throw new RepositoryCheckError('GitHub did not confirm this repository\'s visibility. Try again later.');
+    }
+    const repoData = (await repoRes.json().catch(() => { throw new RepositoryCheckError('GitHub returned an unreadable response. Try again later.'); })) as GitHubRepoApiResponse | null;
+    if (repoData?.visibility !== 'public' || repoData.private !== false ||
+        !Number.isSafeInteger(repoData.id) || repoData.id <= 0 ||
+        typeof repoData.owner?.login !== 'string' || !isRepositorySegment(repoData.owner.login) ||
+        typeof repoData.name !== 'string' || !isRepositorySegment(repoData.name)) {
+      throw new RepositoryAccessError('Only public GitHub repositories with confirmed visibility and identity can be loaded.');
+    }
+    return repoData;
+  } catch (err) {
+    if (err instanceof RepositoryAccessError || err instanceof RepositoryCheckError) throw err;
+    throw new RepositoryCheckError('GitHub could not be reached to confirm this repository. Try again later.');
+  }
+}
+
 export async function fetchGitHubRepoSnapshot(params: {
   owner: string;
   repo: string;
@@ -340,38 +461,21 @@ export async function fetchGitHubRepoSnapshot(params: {
 }> {
   const { owner, repo } = params;
   const maxFiles = Math.min(Math.max(params.maxFiles ?? 60, 15), 100);
-  const headers = getGitHubHeaders();
-
-  const repoRes = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}`, {
-    headers,
-    cache: 'no-store',
-  });
-
-  if (repoRes.status === 404) {
-    throw new Error(
-      `Repository "${owner}/${repo}" was not found or is private. Only public GitHub repositories can be loaded.`
-    );
-  }
-  if (repoRes.status === 403) {
-    const remaining = repoRes.headers.get('x-ratelimit-remaining');
-    if (remaining === '0') {
-      throw new Error(
-        'GitHub API rate limit reached for unauthenticated requests. Please try again in a few minutes or configure GITHUB_TOKEN.'
-      );
-    }
-    throw new Error('Access forbidden by GitHub API.');
-  }
-  if (!repoRes.ok) {
-    throw new Error(`GitHub API error (${repoRes.status}) while loading ${owner}/${repo}.`);
-  }
-
-  const repoData = (await repoRes.json()) as GitHubRepoApiResponse;
+  const repoData = await verifyPublicGitHubRepo(owner, repo);
   const targetBranch = params.branch?.trim() || repoData.default_branch || 'main';
+  if (!isSafeGitRef(targetBranch)) throw new Error('Invalid Git branch or ref.');
+  const repoPath = `${encodeURIComponent(repoData.owner.login)}/${encodeURIComponent(repoData.name)}`;
+  const publicRequest = () => ({ headers: getGitHubHeaders(false), cache: 'no-store' as const, redirect: 'error' as const, signal: AbortSignal.timeout(12000) });
+  const revision = await fetch(`${GITHUB_API_BASE}/repos/${repoPath}/commits/${encodeURIComponent(targetBranch)}`, publicRequest());
+  if (!revision.ok) throw new Error(`GitHub could not resolve the public ref (HTTP ${revision.status}).`);
+  const resolved = (await revision.json()) as { sha?: string; commit?: { tree?: { sha?: string } } };
+  const commitSha = resolved.sha;
+  const treeSha = resolved.commit?.tree?.sha;
+  if (!commitSha || !treeSha || !/^[a-f0-9]{40}$/i.test(commitSha) || !/^[a-f0-9]{40}$/i.test(treeSha)) {
+    throw new Error('GitHub did not return a valid commit and tree for the requested ref.');
+  }
 
-  const treeRes = await fetch(
-    `${GITHUB_API_BASE}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(targetBranch)}?recursive=1`,
-    { headers, cache: 'no-store' }
-  );
+  const treeRes = await fetch(`${GITHUB_API_BASE}/repos/${repoPath}/git/trees/${treeSha}?recursive=1`, publicRequest());
 
   if (treeRes.status === 404) {
     throw new Error(
@@ -385,7 +489,7 @@ export async function fetchGitHubRepoSnapshot(params: {
   const treeData = (await treeRes.json()) as GitHubTreeApiResponse;
 
   const rawBlobs = (treeData.tree ?? []).filter((entry) => {
-    if (entry.type !== 'blob') return false;
+    if (entry.type !== 'blob' || !isSafeRelativeFilePath(entry.path)) return false;
     const parts = entry.path.split('/');
     for (let i = 0; i < parts.length - 1; i++) {
       if (IGNORED_DIRS.has(parts[i].toLowerCase())) return false;
@@ -430,10 +534,10 @@ export async function fetchGitHubRepoSnapshot(params: {
     const results = await Promise.all(
       batch.map(async (item) => {
         try {
-          const content = await fetchSingleRawFile(
+          const content = await fetchRawFile(
             repoData.owner.login,
             repoData.name,
-            targetBranch,
+            commitSha,
             item.path
           );
           if (content === null || content.includes('\u0000')) {
@@ -459,7 +563,15 @@ export async function fetchGitHubRepoSnapshot(params: {
   const actuallyIndexedSet = new Set(fetchedFiles.map((f) => f.path));
 
   // Build clean tree items (cap to 1500 blobs for UI responsiveness)
-  const tree: TreeItem[] = rawBlobs.slice(0, 1500).map((blob) => ({
+  const shown = rawBlobs.slice(0, 1500);
+  const shownPaths = new Set(shown.map((blob) => blob.path));
+  for (const item of selected) {
+    if (!shownPaths.has(item.path)) {
+      const blob = rawBlobs.find((b) => b.path === item.path);
+      if (blob) { shown.push(blob); shownPaths.add(item.path); }
+    }
+  }
+  const tree: TreeItem[] = shown.map((blob) => ({
     path: blob.path,
     name: blob.path.split('/').pop() ?? blob.path,
     type: 'blob',
@@ -469,6 +581,8 @@ export async function fetchGitHubRepoSnapshot(params: {
   }));
 
   const metadata: RepoMetadata = {
+    repositoryId: repoData.id,
+    commitSha,
     owner: repoData.owner.login,
     repo: repoData.name,
     fullName: repoData.full_name,
@@ -495,16 +609,30 @@ export async function fetchGitHubRepoSnapshot(params: {
 }
 
 export async function fetchSingleRawFile(
-  owner: string,
-  repo: string,
-  branch: string,
+  metadata: RepoMetadata,
+  tree: TreeItem[],
   filePath: string
 ): Promise<string | null> {
+  if (!treeContainsFile(tree, filePath)) return null;
+  await requireSamePublicRepo(metadata.owner, metadata.repo, metadata.repositoryId);
+  return fetchRawFile(metadata.owner, metadata.repo, metadata.commitSha, filePath);
+}
+
+// The snapshot verifies metadata once, and raw reads never send the token.
+async function fetchRawFile(
+  owner: string,
+  repo: string,
+  commitSha: string,
+  filePath: string
+): Promise<string | null> {
+  if (!isRepositorySegment(owner) || !isRepositorySegment(repo) || !/^[a-f0-9]{40}$/i.test(commitSha) || !isSafeRelativeFilePath(filePath)) return null;
   const encodedPath = filePath
     .split('/')
     .map((seg) => encodeURIComponent(seg))
     .join('/');
-  const url = `${GITHUB_RAW_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${encodedPath}`;
+  const prefix = `/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${commitSha}/`;
+  const url = new URL(prefix + encodedPath, GITHUB_RAW_BASE);
+  if (url.origin !== GITHUB_RAW_BASE || !url.pathname.startsWith(prefix)) return null;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
@@ -512,6 +640,7 @@ export async function fetchSingleRawFile(
     const res = await fetch(url, {
       headers: { 'User-Agent': 'GitHub-Talker-Workspace/2.0' },
       signal: controller.signal,
+      redirect: 'error',
       cache: 'no-store',
     });
     if (!res.ok) return null;
