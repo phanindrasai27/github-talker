@@ -98,7 +98,11 @@ export async function getPublicRepo(repoKey: string): Promise<StoredRepo | undef
     if (!Number.isSafeInteger(repo.metadata.repositoryId) || !/^[a-f0-9]{40}$/i.test(repo.metadata.commitSha ?? '') ||
         repo.repoKey !== buildRepoKey(repo.metadata.repositoryId, repo.metadata.branch)) {
       getStoreMap().delete(repoKey);
-      throw new RepositoryAccessError('An old repository session was removed. Reload it to continue.');
+      throw new RepositoryAccessError(
+        'An old repository session was removed. Reload it to continue.',
+        repo.metadata.repositoryId,
+        repo.metadata.branch
+      );
     }
     await revalidateStoredRepo(repo);
   }
