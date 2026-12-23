@@ -16,6 +16,15 @@ cd github-talker
 npm install
 ```
 
+One command from a fresh clone:
+
+```bash
+npm install && npm test
+```
+
+npm is the package manager here. The root lockfile is `package-lock.json`, so `npm ci` works
+too and installs exactly the versions the tests were run against.
+
 To run the app you need `GEMINI_API_KEY` in `.env.local`. Tests, lint and build do not: they
 run with no environment at all.
 
