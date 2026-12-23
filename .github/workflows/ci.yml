@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Next.js prints telemetry notices into the log; they are noise in a CI transcript.
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: Tests, lint and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      # package-lock.json is committed, so the dependency tree CI installs is the one the
+      # tests were run against here.
+      - name: Install
+        run: npm ci
+      - name: Typecheck and lint
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      # The build needs no GEMINI_API_KEY: the routes read it per request, not at build time.
+      - name: Build
+        run: npm run build
