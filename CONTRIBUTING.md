@@ -57,6 +57,13 @@ tests/          node --test suites
 - A UI change comes with a screenshot.
 - `npm test`, `npm run lint` and `npm run build` pass.
 
+## Stacked pull requests
+
+If this branch is stacked on another one, GitHub only moves the base to `main` when the base branch is
+deleted. If the base branch survives its own merge, the pull request keeps pointing at it and would
+merge into a branch that no longer feeds `main`. Check the base after the lower pull request merges:
+the pull request header shows it, and it can be changed there.
+
 ## Two things that will get a pull request closed
 
 - **Weakening the repository visibility check.** Private, internal and unknown repositories
