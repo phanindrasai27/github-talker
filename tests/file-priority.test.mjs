@@ -101,6 +101,36 @@ test('test fixtures and workspace manifests are demoted, and a repository\'s own
   );
 });
 
+test('a fixture under a test directory is demoted, at the same depth', () => {
+  // Same depth and same name on both sides, so the 20 points the directory rule
+  // adds are the only difference. Comparing across depths would pass without the
+  // rule, which is the fault #23 was filed about.
+  assert.equal(
+    scoreFilePriority('test/data/orders.json', 5000),
+    scoreFilePriority('other/data/orders.json', 5000) - 20,
+    'test/ demotes by 20 and by nothing else'
+  );
+  // Only the directory names that carry no earlier penalty are used here: the
+  // older rule already subtracts 45 for /test/, /tests/ and __tests__, so a
+  // 20-point comparison against those would be measuring that rule instead. spec/
+  // and e2e/ had no rule at all before this change.
+  assert.equal(
+    scoreFilePriority('spec/orders.json', 5000),
+    scoreFilePriority('other/orders.json', 5000) - 20,
+    'spec/ demotes by 20 and by nothing else'
+  );
+  assert.equal(
+    scoreFilePriority('spec/data/orders.json', 5000),
+    scoreFilePriority('other/data/orders.json', 5000) - 20,
+    'spec/ demotes by 20 and by nothing else'
+  );
+  assert.equal(
+    scoreFilePriority('e2e/data/orders.json', 5000),
+    scoreFilePriority('other/data/orders.json', 5000) - 20,
+    'e2e demotes by 20 and by nothing else'
+  );
+});
+
 test('a vendored directory is caught at any depth', () => {
   assert.ok(
     scoreFilePriority('packages/app/third_party/widget.ts', 5000) <
