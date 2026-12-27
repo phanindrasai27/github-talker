@@ -279,6 +279,12 @@ const VENDORED_DIR_NAMES = new Set(['vendor', 'third_party', 'third-party', 'ext
 const FIXTURE_DIR_NAMES = new Set([
   'fixtures',
   '__fixtures__',
+  'test',
+  'tests',
+  'spec',
+  'specs',
+  '__tests__',
+  'e2e',
   'testdata',
   'test-data',
   'test_data',
