@@ -1,17 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import {
-  fetchGitHubRepoSnapshot,
-  fetchSingleRawFile,
-  isSafeGitRef,
-  RepositoryAccessError,
-  RepositoryCheckError,
-  requireSamePublicRepo,
-  treeContainsFile,
-  verifyPublicGitHubRepo,
-} from '../src/lib/github.ts';
-
 // Only this repository's own source modules resolve extensionless relative imports.
 const srcRoot = new URL('../src/', import.meta.url).href;
 
@@ -27,6 +16,18 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
+// Loaded after the hook is registered: github.ts imports load-options.ts at run
+// time now, and a static import here would be evaluated before the hook exists.
+const {
+  fetchGitHubRepoSnapshot,
+  fetchSingleRawFile,
+  isSafeGitRef,
+  RepositoryAccessError,
+  RepositoryCheckError,
+  requireSamePublicRepo,
+  treeContainsFile,
+  verifyPublicGitHubRepo,
+} = await import('../src/lib/github.ts');
 const { buildRepoKey, getPublicRepo, listRepos, saveRepo } = await import('../src/lib/store.ts');
 const { GET: getFile } = await import('../src/app/api/file/route.ts');
 const { GET: getRecent } = await import('../src/app/api/repos/route.ts');

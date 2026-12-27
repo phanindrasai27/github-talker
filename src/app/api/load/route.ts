@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateRepoSummary } from '@/lib/gemini';
-import { DEFAULT_MAX_FILES, fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, RepositoryCheckError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
+import { fetchGitHubRepoSnapshot, parseGitHubUrl, RepositoryAccessError, RepositoryCheckError, requireSamePublicRepo, verifyPublicGitHubRepo } from '@/lib/github';
+import { resolveMaxFiles } from '@/lib/load-options';
 import { chunkFiles, embedRepositoryChunks } from '@/lib/rag';
 import {
   buildRepoKey,
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
     const parsed = parseGitHubUrl(rawUrl);
     repoFullName = `${parsed.owner}/${parsed.repo}`;
     const requestedBranch = body.branch?.trim() || parsed.branch;
-    const maxFiles = typeof body.maxFiles === 'number' ? body.maxFiles : DEFAULT_MAX_FILES;
+    const maxFiles = resolveMaxFiles(body.maxFiles);
 
     // Return cached repository immediately if branch matches and reload is not forced
     if (!body.forceReload && requestedBranch) {

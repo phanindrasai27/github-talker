@@ -10,12 +10,14 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { RepoSummaryListItem } from '@/lib/types';
+import { buildLoadBody, DEFAULT_MAX_FILES, FILE_COUNT_OPTIONS } from '@/lib/load-options';
 
 interface RepoLandingProps {
   onLoadRepo: (params: {
     repoUrl: string;
     branch?: string;
-    maxFiles: number;
+    maxFiles?: number;
+    forceReload?: boolean;
   }) => Promise<void>;
   onSelectCachedRepo: (repoKey: string) => Promise<void>;
   recentRepos: RepoSummaryListItem[];
@@ -67,7 +69,11 @@ export default function RepoLanding({
 }: RepoLandingProps) {
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
-  const [maxFiles, setMaxFiles] = useState<number>(60);
+  // Unset until the person picks a number: an unset value is left out of the
+  // request, so the server's default is what they get. A literal here would
+  // override it and drift from it the next time the default moves.
+  const [maxFiles, setMaxFiles] = useState<number | undefined>(undefined);
+  const effectiveMaxFiles = maxFiles ?? DEFAULT_MAX_FILES;
   const [showOptions, setShowOptions] = useState(false);
 
   useEffect(() => {
@@ -77,11 +83,13 @@ export default function RepoLanding({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim() || isLoading) return;
-    await onLoadRepo({
-      repoUrl: repoUrl.trim(),
-      branch: branch.trim() || undefined,
-      maxFiles,
-    });
+    await onLoadRepo(
+      buildLoadBody({
+        repoUrl: repoUrl.trim(),
+        branch: branch.trim() || undefined,
+        maxFiles,
+      })
+    );
   };
 
   const handleQuickStart = async (fullName: string) => {
@@ -89,7 +97,7 @@ export default function RepoLanding({
     const url = `https://github.com/${fullName}`;
     setRepoUrl(url);
     setBranch('');
-    await onLoadRepo({ repoUrl: url, maxFiles });
+    await onLoadRepo(buildLoadBody({ repoUrl: url, maxFiles }));
   };
 
   return (
@@ -150,7 +158,7 @@ export default function RepoLanding({
               <span className="mx-1.5" aria-hidden="true">
                 ·
               </span>
-              Up to {maxFiles} priority source files
+              Up to {effectiveMaxFiles} priority source files
             </span>
           </div>
 
@@ -180,14 +188,14 @@ export default function RepoLanding({
                   Max indexed files
                 </span>
                 <div className="flex items-center gap-1 rounded-md bg-slate-200/70 p-1 dark:bg-slate-900">
-                  {[40, 60, 100].map((count) => (
+                  {FILE_COUNT_OPTIONS.map((count) => (
                     <button
                       key={count}
                       type="button"
                       disabled={isLoading}
                       onClick={() => setMaxFiles(count)}
                       className={`flex-1 rounded py-1.5 text-xs font-medium tabular-nums transition-colors ${
-                        maxFiles === count
+                        effectiveMaxFiles === count
                           ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                       }`}
