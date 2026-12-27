@@ -257,20 +257,14 @@ export // Generated artifacts are demoted by name. This is the job a flat size p
 // was doing by proxy, measured on three repositories: what it actually kept out
 // was one generated docs page, while it also pushed every large source file and
 // every large data file down the order regardless of what it was.
-const GENERATED_FILE_NAMES = new Set([
-  'package-lock.json',
-  'npm-shrinkwrap.json',
-  'yarn.lock',
-  'pnpm-lock.yaml',
-  'bun.lock',
-  'bun.lockb',
-  'composer.lock',
-  'poetry.lock',
-  'cargo.lock',
-  'go.sum',
-  'gemfile.lock',
-  'podfile.lock',
-]);
+// Only names isIndexableFile actually admits belong here. Ten of the lock files
+// a project can have (package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lock,
+// bun.lockb, composer.lock, poetry.lock, Cargo.lock, go.sum, Gemfile.lock) are
+// already refused before scoring, and podfile.lock is refused by its extension,
+// so a rule naming them could never fire. npm-shrinkwrap.json is the one that
+// reaches the scorer today; a lock file that a project invents for itself is
+// caught by shape in the rule below.
+const GENERATED_FILE_NAMES = new Set(['npm-shrinkwrap.json']);
 
 const VENDORED_DIR_NAMES = new Set(['vendor', 'third_party', 'third-party', 'external', 'bower_components']);
 
