@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { formatSourceSpan } from './citation';
-import type { ChatTurn, RepoMetadata, RepoSummary, RetrievedSource } from './types';
+import type { ChatTurn, RepoMetadata, RepoSummary, RetrievedSource, SkippedIndexFile } from './types';
 import { requireSamePublicRepo } from './github';
 
 export const GENERATION_MODEL = 'gemini-4-hydrogen';
@@ -206,6 +206,28 @@ Produce a concise, high-signal technical architectural analysis of this exact co
   };
 }
 
+/**
+ * Files the repository has but this load did not index, in the words the model
+ * is given. Without this an answer assembled from what remained reads exactly
+ * like an answer about a repository that does not contain the file.
+ */
+export function formatUnindexedNotice(
+  files: SkippedIndexFile[],
+  totalCount: number
+): string {
+  if (files.length === 0) return '';
+  const reasons: Record<SkippedIndexFile['reason'], string> = {
+    'total-size-budget': 'left out because the index reached its size budget for this load',
+    'file-limit': 'left out because the load reached its file limit',
+  };
+  const lines = files.map((f) => `- \`${f.path}\` (${f.size.toLocaleString('en-US')} bytes) - ${reasons[f.reason]}`);
+  const more =
+    totalCount > files.length
+      ? `\n(${files.length} of ${totalCount} left-out files are named here; the rest are omitted for length.)`
+      : '';
+  return `Repository files that are NOT in the index (${totalCount} in all):\n${lines.join('\n')}${more}\nIf the question depends on one of these files, say plainly that it was not loaded and why. Never answer as though the repository did not contain it, and never present the other files as the whole picture.`;
+}
+
 export async function createChatResponseStream(params: {
   metadata: RepoMetadata;
   summaryOverview: string;
@@ -214,6 +236,8 @@ export async function createChatResponseStream(params: {
   history: ChatTurn[];
   question: string;
   focusedFile?: string;
+  skippedFiles?: SkippedIndexFile[];
+  skippedFileCount?: number;
 }) {
   const ai = getGeminiClient();
   const {
@@ -224,7 +248,11 @@ export async function createChatResponseStream(params: {
     history,
     question,
     focusedFile,
+    skippedFiles = [],
+    skippedFileCount = 0,
   } = params;
+
+  const unindexedNotice = formatUnindexedNotice(skippedFiles, Math.max(skippedFileCount, skippedFiles.length));
 
   const formattedSources =
     sources.length > 0
@@ -243,6 +271,8 @@ ${summaryOverview}
 
 Partial File Tree (${filePathsPreview.length} paths shown):
 ${filePathsPreview.slice(0, 100).join('\n')}
+
+${unindexedNotice}
 
 Guidelines:
 1. Ground every technical explanation strictly in the retrieved code snippets and repository tree below.

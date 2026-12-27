@@ -39,7 +39,17 @@ export interface RepoStats {
   embeddedChunks: number;
   totalLines: number;
   totalBytes: number;
+  // Files the load left out of the index, and their total size. Named in the
+  // response and in the prompt so an answer can say a file was not loaded.
+  skippedFileCount?: number;
+  skippedBytes?: number;
   languageStats: Record<string, LanguageStat>;
+}
+
+export interface SkippedIndexFile {
+  path: string;
+  size: number;
+  reason: 'total-size-budget' | 'file-limit';
 }
 
 export interface KeyFileInsight {
@@ -104,6 +114,7 @@ export interface LoadedRepoResponse {
   stats: RepoStats;
   summary: RepoSummary;
   tree: TreeItem[];
+  skippedFiles?: SkippedIndexFile[];
   loadedAt: number;
 }
 

@@ -877,6 +877,17 @@ export default function WorkspaceApp() {
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{repo.stats.indexedFileCount} files indexed</span>
+                    {(repo.stats.skippedFileCount ?? 0) > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className="text-amber-600 dark:text-amber-400"
+                          title={`Not in the index: ${(repo.stats.skippedBytes ?? 0).toLocaleString('en-US')} bytes left out. Ask about one of those files and the answer will say it was not loaded, not that it is missing.`}
+                        >
+                          {repo.stats.skippedFileCount} left out
+                        </span>
+                      </>
+                    )}
                     <span aria-hidden="true">·</span>
                     <span>{formatCompactNumber(repo.metadata.stars)} stars</span>
                     {repo.stats.embeddedChunks > 0 && (

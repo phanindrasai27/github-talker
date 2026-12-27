@@ -93,6 +93,11 @@ export default function ArchitectureView({
                 / {formatNumber(stats.totalFilesInTree)}
               </span>
             </p>
+            {(stats.skippedFileCount ?? 0) > 0 && (
+              <p className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                {formatNumber(stats.skippedFileCount ?? 0)} left out of the index
+              </p>
+            )}
           </div>
           <div className="px-4 py-3.5">
             <p className="text-xs text-slate-500 dark:text-slate-400">

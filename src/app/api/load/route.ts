@@ -114,12 +114,15 @@ export async function POST(request: NextRequest) {
         embeddedChunks,
         totalLines,
         totalBytes,
+        skippedFileCount: snapshot.skippedFiles.length,
+        skippedBytes: snapshot.skippedBytes,
         languageStats: snapshot.languageStats,
       },
       summary,
       tree: snapshot.tree,
       files: fileMap,
       chunks,
+      skippedFiles: snapshot.skippedFiles,
       loadedAt: Date.now(),
     };
 

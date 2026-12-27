@@ -100,6 +100,8 @@ export async function POST(request: NextRequest) {
             history,
             question,
             focusedFile,
+            skippedFiles: repo.skippedFiles ?? [],
+            skippedFileCount: repo.stats.skippedFileCount ?? (repo.skippedFiles ?? []).length,
           });
 
           await revalidateStoredRepo(repo);

@@ -3,6 +3,24 @@ import type { LanguageStat, RepoMetadata, TreeItem } from './types';
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com';
 
+// How much file content one load may hold, in bytes, summed over the files it
+// indexes. cadence at 6a73a05 - a repository of ordinary size with a large
+// exercise catalogue - indexes 1,370,237 characters, so the default is about
+// six times that: it never touches an ordinary repository, and it bounds a
+// pathological one to roughly 2,700 chunks instead of letting a single load
+// pull in hundreds of megabytes and fail with no explanation.
+export const DEFAULT_MAX_INDEXED_BYTES = 8_000_000;
+
+// At most this many left-out files are named in the load response and in the
+// prompt; the counts always cover every one of them.
+const MAX_REPORTED_SKIPPED_FILES = 25;
+
+export interface SkippedIndexFile {
+  path: string;
+  size: number;
+  reason: 'total-size-budget' | 'file-limit';
+}
+
 const IGNORED_DIRS = new Set([
   'node_modules',
   '.git',
@@ -455,14 +473,18 @@ export async function fetchGitHubRepoSnapshot(params: {
   repo: string;
   branch?: string;
   maxFiles?: number;
+  maxIndexedBytes?: number;
 }): Promise<{
   metadata: RepoMetadata;
   tree: TreeItem[];
   files: Array<{ path: string; language: string; content: string; size: number }>;
   languageStats: Record<string, LanguageStat>;
+  skippedFiles: SkippedIndexFile[];
+  skippedBytes: number;
 }> {
   const { owner, repo } = params;
   const maxFiles = Math.min(Math.max(params.maxFiles ?? 60, 15), 100);
+  const maxIndexedBytes = Math.max(params.maxIndexedBytes ?? DEFAULT_MAX_INDEXED_BYTES, 1);
   const repoData = await verifyPublicGitHubRepo(owner, repo);
   const targetBranch = params.branch?.trim() || repoData.default_branch || 'main';
   if (!isSafeGitRef(targetBranch)) throw new Error('Invalid Git branch or ref.');
@@ -524,7 +546,34 @@ export async function fetchGitHubRepoSnapshot(params: {
   }
 
   candidates.sort((a, b) => b.priority - a.priority || a.path.localeCompare(b.path));
-  const selected = candidates.slice(0, maxFiles);
+
+  // Take candidates in priority order while they fit the budget. A file that
+  // does not fit is left out and named, never silently dropped: the answer has
+  // to be able to say the file was not loaded rather than answer from what
+  // remained. Skipping continues past a large file, so one huge blob does not
+  // cost the rest of the repository its index.
+  const selected: typeof candidates = [];
+  const skippedAll: SkippedIndexFile[] = [];
+  let indexedBytes = 0;
+  for (const candidate of candidates) {
+    if (selected.length >= maxFiles) {
+      skippedAll.push({ path: candidate.path, size: candidate.size, reason: 'file-limit' });
+      continue;
+    }
+    if (indexedBytes + candidate.size > maxIndexedBytes) {
+      skippedAll.push({ path: candidate.path, size: candidate.size, reason: 'total-size-budget' });
+      continue;
+    }
+    selected.push(candidate);
+    indexedBytes += candidate.size;
+  }
+  // Name the biggest left-out files first: they are the ones a question is most
+  // likely to depend on and the ones whose absence is least visible in an
+  // answer assembled from what remained.
+  const skippedFiles = [...skippedAll]
+    .sort((a, b) => b.size - a.size)
+    .slice(0, MAX_REPORTED_SKIPPED_FILES);
+  const skippedBytes = skippedAll.reduce((sum, f) => sum + f.size, 0);
   const selectedSet = new Set(selected.map((c) => c.path));
 
   // Fetch file contents concurrently from raw.githubusercontent.com
@@ -607,6 +656,8 @@ export async function fetchGitHubRepoSnapshot(params: {
     tree,
     files: fetchedFiles,
     languageStats,
+    skippedFiles,
+    skippedBytes,
   };
 }
 
@@ -646,11 +697,11 @@ async function fetchRawFile(
       cache: 'no-store',
     });
     if (!res.ok) return null;
-    const text = await res.text();
-    if (text.length > 250_000) {
-      return text.slice(0, 250_000) + '\n\n// [Truncated for display — file exceeds 250KB]';
-    }
-    return text;
+    // The full file, never a truncated copy: the indexer and the file viewer both
+    // read through here, and a file cut at a fixed size is the silent-loss
+    // defect the chunker and the size gate were fixed for. What a load can hold
+    // is bounded per repository by the index budget below, which is reported.
+    return await res.text();
   } finally {
     clearTimeout(timeout);
   }
