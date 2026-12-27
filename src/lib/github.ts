@@ -253,7 +253,28 @@ export function isIndexableFile(filePath: string, size: number): boolean {
   return Boolean(EXTENSION_LANGUAGE_MAP[ext]);
 }
 
-function scoreFilePriority(filePath: string, size: number): number {
+export // Generated artifacts are demoted by name. This is the job a flat size penalty
+// was doing by proxy, measured on three repositories: what it actually kept out
+// was one generated docs page, while it also pushed every large source file and
+// every large data file down the order regardless of what it was.
+const GENERATED_FILE_NAMES = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  'composer.lock',
+  'poetry.lock',
+  'cargo.lock',
+  'go.sum',
+  'gemfile.lock',
+  'podfile.lock',
+]);
+
+const VENDORED_DIR_NAMES = new Set(['vendor', 'third_party', 'third-party', 'external', 'bower_components']);
+
+export function scoreFilePriority(filePath: string, size: number): number {
   const lower = filePath.toLowerCase();
   const depth = filePath.split('/').length;
   const fileName = lower.split('/').pop() ?? '';
@@ -302,9 +323,17 @@ function scoreFilePriority(filePath: string, size: number): number {
   if (fileName.endsWith('.json') && depth > 1) {
     score -= 20;
   }
-  // Prefer shallower and reasonably sized code files
+  // Prefer shallower files
   score -= depth * 4;
-  if (size > 45_000) score -= 20;
+  // Generated and vendored artifacts, named rather than guessed from size.
+  const dirs = lower.split('/').slice(0, -1);
+  if (GENERATED_FILE_NAMES.has(fileName) || dirs.some((d) => VENDORED_DIR_NAMES.has(d))) {
+    score -= 20;
+  }
+  // A built documentation page is output, not source, however large it is.
+  if (/\.(html|htm)$/.test(fileName) && dirs.includes('docs')) {
+    score -= 20;
+  }
   if (size < 80) score -= 15;
 
   return score;
