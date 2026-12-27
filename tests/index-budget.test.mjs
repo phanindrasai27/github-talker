@@ -12,7 +12,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { fetchGitHubRepoSnapshot, DEFAULT_MAX_INDEXED_BYTES } = await import('../src/lib/github.ts');
+const { fetchGitHubRepoSnapshot, DEFAULT_MAX_INDEXED_BYTES, DEFAULT_MAX_FILES } = await import('../src/lib/github.ts');
 const { formatUnindexedNotice } = await import('../src/lib/gemini.ts');
 
 const commitSha = 'a'.repeat(40);
@@ -145,4 +145,21 @@ test('the model is told which files were not loaded, and why', () => {
   assert.ok(notice.includes('3 in all'), 'gives the total it stands for');
   assert.ok(notice.includes('not loaded'), 'tells the model what to say');
   assert.equal(formatUnindexedNotice([], 0), '');
+});
+
+test('a load takes up to 80 files by default, and no more', async (t) => {
+  assert.equal(DEFAULT_MAX_FILES, 80);
+  const blobs = [];
+  const bodies = {};
+  for (let i = 0; i < 90; i++) {
+    const path = `src/file${String(i).padStart(2, '0')}.ts`;
+    blobs.push({ path, type: 'blob', size: 40 });
+    bodies[path] = 'export const x = 1;\n';
+  }
+  mockGitHub(t, blobs, bodies);
+  const snapshot = await fetchGitHubRepoSnapshot({ owner: fixture.owner.login, repo: fixture.name });
+
+  assert.equal(snapshot.files.length, 80, 'the default is 80 files, not 60');
+  assert.ok(snapshot.skippedFiles.length > 0);
+  assert.equal(snapshot.skippedFiles[0].reason, 'file-limit');
 });

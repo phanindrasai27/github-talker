@@ -614,7 +614,7 @@ export default function WorkspaceApp() {
     await handleLoadRepo({
       repoUrl: repo.metadata.url,
       branch: repo.metadata.branch,
-      maxFiles: Math.max(repo.stats.indexedFileCount, 60),
+      maxFiles: Math.max(repo.stats.indexedFileCount, 80),
       forceReload: true,
     });
   };
