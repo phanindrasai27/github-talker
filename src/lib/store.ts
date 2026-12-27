@@ -6,6 +6,7 @@ import type {
   RepoStats,
   RepoSummary,
   RepoSummaryListItem,
+  SkippedIndexFile,
   TreeItem,
 } from './types';
 
@@ -17,6 +18,7 @@ export interface StoredRepo {
   tree: TreeItem[];
   files: Map<string, { content: string; language: string }>;
   chunks: CodeChunk[];
+  skippedFiles?: SkippedIndexFile[];
   loadedAt: number;
 }
 
@@ -140,6 +142,7 @@ export function toLoadedRepoResponse(r: StoredRepo): LoadedRepoResponse {
     stats: r.stats,
     summary: r.summary,
     tree: r.tree,
+    skippedFiles: r.skippedFiles ?? [],
     loadedAt: r.loadedAt,
   };
 }
