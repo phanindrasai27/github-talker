@@ -25,6 +25,7 @@ import FileTreeSidebar from './FileTreeSidebar';
 import MarkdownRenderer from './MarkdownRenderer';
 import RepoLanding from './RepoLanding';
 import { formatSourceSpan, formatSourceSpanLabel } from '@/lib/citation';
+import { buildLoadBody, DEFAULT_MAX_FILES } from '@/lib/load-options';
 import type {
   ChatMessage,
   LoadedRepoResponse,
@@ -251,7 +252,7 @@ export default function WorkspaceApp() {
   const handleLoadRepo = async (params: {
     repoUrl: string;
     branch?: string;
-    maxFiles: number;
+    maxFiles?: number;
     forceReload?: boolean;
   }) => {
     const generation = ++loadGeneration.current;
@@ -263,7 +264,9 @@ export default function WorkspaceApp() {
       const res = await fetch('/api/load', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
+        // The builder drops an unset file count, so the server's default applies
+        // however this is called.
+        body: JSON.stringify(buildLoadBody(params)),
       });
 
       const data = (await res.json()) as LoadedRepoResponse & {
@@ -611,12 +614,17 @@ export default function WorkspaceApp() {
 
   const handleReindexCurrent = async () => {
     if (!repo) return;
-    await handleLoadRepo({
-      repoUrl: repo.metadata.url,
-      branch: repo.metadata.branch,
-      maxFiles: Math.max(repo.stats.indexedFileCount, 80),
-      forceReload: true,
-    });
+    // Re-index with at least as many files as this session already holds, using
+    // the same constant the first load and the server use, so a reload cannot
+    // index fewer files than the load it follows.
+    await handleLoadRepo(
+      buildLoadBody({
+        repoUrl: repo.metadata.url,
+        branch: repo.metadata.branch,
+        maxFiles: Math.max(repo.stats.indexedFileCount, DEFAULT_MAX_FILES),
+        forceReload: true,
+      })
+    );
   };
 
   return (

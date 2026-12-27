@@ -1,3 +1,4 @@
+import { resolveMaxFiles } from './load-options';
 import type { LanguageStat, RepoMetadata, TreeItem } from './types';
 
 const GITHUB_API_BASE = 'https://api.github.com';
@@ -19,7 +20,8 @@ const MAX_REPORTED_SKIPPED_FILES = 25;
 // above is - it bounds the fetch work a load does, one raw request per file.
 // Measured on cadence at 6a73a05, 60 files displaced two source scripts to admit
 // one data file; at 80 all three fit and the load uses 2.0 MB of the 8 MB budget.
-export const DEFAULT_MAX_FILES = 80;
+// The value lives in load-options.ts so the interface sends nothing and gets it.
+export { DEFAULT_MAX_FILES } from './load-options';
 
 export interface SkippedIndexFile {
   path: string;
@@ -571,7 +573,7 @@ export async function fetchGitHubRepoSnapshot(params: {
   skippedBytes: number;
 }> {
   const { owner, repo } = params;
-  const maxFiles = Math.min(Math.max(params.maxFiles ?? DEFAULT_MAX_FILES, 15), 100);
+  const maxFiles = resolveMaxFiles(params.maxFiles);
   const maxIndexedBytes = Math.max(params.maxIndexedBytes ?? DEFAULT_MAX_INDEXED_BYTES, 1);
   const repoData = await verifyPublicGitHubRepo(owner, repo);
   const targetBranch = params.branch?.trim() || repoData.default_branch || 'main';
