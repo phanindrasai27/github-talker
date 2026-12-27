@@ -25,13 +25,19 @@ export function chunkFiles(
 
     while (start < lines.length) {
       let end = Math.min(start + CHUNK_LINES, lines.length);
-      let slice = lines.slice(start, end).join('\n');
 
-      // Trim if single lines are very long
-      while (slice.length > MAX_CHUNK_CHARS && end - start > 10) {
-        end -= 10;
-        slice = lines.slice(start, end).join('\n');
+      // Trim whole lines from the end until the chunk fits, so endLine is
+      // always the last line present in content. Track the joined length
+      // instead of re-joining the slice on every step. A single line longer
+      // than the cap is kept on its own and truncated below, so chunking
+      // still makes progress on minified files.
+      let length = end - start - 1;
+      for (let i = start; i < end; i++) length += lines[i].length;
+      while (length > MAX_CHUNK_CHARS && end - start > 1) {
+        end--;
+        length -= lines[end].length + 1;
       }
+      const slice = lines.slice(start, end).join('\n');
 
       if (slice.trim().length > 0) {
         chunks.push({
@@ -46,7 +52,9 @@ export function chunkFiles(
       }
 
       if (end >= lines.length) break;
-      start = Math.max(start + 1, end - OVERLAP_LINES);
+      // Overlap only when the chunk is longer than the overlap. Stepping
+      // back into a short chunk would re-emit near-duplicate chunks.
+      start = end - start > OVERLAP_LINES ? end - OVERLAP_LINES : end;
     }
   }
 
