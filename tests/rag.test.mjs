@@ -174,6 +174,32 @@ test('every character of a mixed file reaches a chunk', () => {
   assertFullCoverage(source, chunks);
 });
 
+test('a megabyte-long single line is carried in full', () => {
+  // library/library.json in phanindrasai27/cadence at 6a73a05: 983,946
+  // characters on one line, skipped by the old size gate and truncated by the
+  // old chunker. At 3,000 characters per window that is 329 windows.
+  const entry = '{"id":' + '9'.repeat(40) + ',"name":"entry","ok":true},';
+  const source = ('[' + entry.repeat(Math.ceil(983946 / entry.length))).slice(0, 983946);
+  const t0 = Date.now();
+  const { chunks } = chunkFiles([{ path: 'library/library.json', language: 'JSON', content: source }]);
+  const elapsed = Date.now() - t0;
+
+  assert.ok(source.length === 983946);
+  // A hard cut every 3,000 characters is the floor; a boundary that moves back
+  // to a delimiter shortens a window, and it never moves back past half a
+  // window, so the ceiling is one window per 1,500 characters.
+  assert.ok(chunks.length >= Math.ceil(source.length / 3000), `${chunks.length} windows`);
+  assert.ok(chunks.length <= Math.ceil(source.length / 1500) + 1, `${chunks.length} windows`);
+  assert.ok(elapsed < 2000, `chunking took ${elapsed}ms`);
+  for (const chunk of chunks) {
+    assert.equal(chunk.startLine, 1);
+    assert.equal(chunk.endLine, 1);
+    assert.ok(chunk.content.length <= 3000);
+  }
+  assertContentMatchesClaim(source, chunks);
+  assertFullCoverage(source, chunks);
+});
+
 test('a short file is still a single chunk with matching line numbers', () => {
   const { chunks, totalLines } = chunkFiles([
     { path: 'src/small.ts', language: 'TypeScript', content: 'const a = 1;\nconst b = 2;' },
