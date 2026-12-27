@@ -136,8 +136,6 @@ const CODE_FENCE_LANGUAGE_MAP: Record<string, string> = {
   Protobuf: 'protobuf',
 };
 
-const MAX_FILE_BYTES = 120_000;
-
 export interface ParsedGitHubUrl {
   owner: string;
   repo: string;
@@ -211,7 +209,11 @@ export function toCodeFenceLang(language: string): string {
 }
 
 export function isIndexableFile(filePath: string, size: number): boolean {
-  if (size <= 0 || size > MAX_FILE_BYTES) return false;
+  // A text file is not refused for its size: a repository's largest data file
+  // is often the one a question is about, and dropping it silently made the
+  // index answer from the files that remained. The chunker splits a long line
+  // into windows, so a megabyte on one line is carried in full.
+  if (size <= 0) return false;
   const parts = filePath.split('/');
   for (let i = 0; i < parts.length - 1; i++) {
     if (IGNORED_DIRS.has(parts[i].toLowerCase())) return false;
