@@ -24,6 +24,7 @@ import CodeInspectorPanel, {
 import FileTreeSidebar from './FileTreeSidebar';
 import MarkdownRenderer from './MarkdownRenderer';
 import RepoLanding from './RepoLanding';
+import { formatSourceSpan, formatSourceSpanLabel } from '@/lib/citation';
 import type {
   ChatMessage,
   LoadedRepoResponse,
@@ -587,7 +588,7 @@ export default function WorkspaceApp() {
           parts.push(
             '\n**Cited Files:** ' +
               m.sources
-                .map((s) => `\`${s.filePath}\` (L${s.startLine}–L${s.endLine})`)
+                .map((s) => `\`${s.filePath}\` (${formatSourceSpan(s)})`)
                 .join(', ')
           );
         }
@@ -1085,7 +1086,7 @@ export default function WorkspaceApp() {
                                           <FileCode2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                                           <span>{src.filePath}</span>
                                           <span className="text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
-                                            L{src.startLine}–{src.endLine}
+                                            {formatSourceSpanLabel(src)}
                                           </span>
                                         </button>
                                       ))}

@@ -12,13 +12,18 @@ import {
   verifyPublicGitHubRepo,
 } from '../src/lib/github.ts';
 
+// Only this repository's own source modules resolve extensionless relative imports.
+const srcRoot = new URL('../src/', import.meta.url).href;
+
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.startsWith('@/lib/')) {
       return nextResolve(new URL(`../src/lib/${specifier.slice(6)}.ts`, import.meta.url).href, context);
     }
     if (specifier === 'next/server') return nextResolve('next/server.js', context);
-    if (specifier === './github' || specifier === './gemini') return nextResolve(`${specifier}.ts`, context);
+    // Source modules import each other without an extension; resolve those to .ts.
+    if (specifier.startsWith('./') && !/\.[a-z]+$/.test(specifier) && (context.parentURL ?? '').startsWith(srcRoot))
+      return nextResolve(`${specifier}.ts`, context);
     return nextResolve(specifier, context);
   },
 });

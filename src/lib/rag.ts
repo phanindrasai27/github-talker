@@ -1,3 +1,4 @@
+import { formatSourceSpan } from './citation';
 import { embedTexts } from './gemini';
 import { RepositoryAccessError, toCodeFenceLang } from './github';
 import type { CodeChunk, RepoMetadata, RetrievedSource } from './types';
@@ -6,6 +7,45 @@ const CHUNK_LINES = 85;
 const OVERLAP_LINES = 15;
 const MAX_CHUNK_CHARS = 3000;
 const MAX_EMBEDDED_CHUNKS = 100;
+
+// Where a window of an over-cap line may end, so the boundary lands between
+// tokens instead of inside one. `maximumRetryDelay` cut at 2999 matches nothing.
+const WINDOW_DELIMITERS = new Set(['}', ']', ',', ';', ' ']);
+
+/**
+ * Cut a line that is longer than the cap into consecutive windows. Each window
+ * is a character range of the same source line; together they hold the line in
+ * full, in order, with no overlap. A boundary prefers the last delimiter before
+ * the cap and hard-cuts only when there is none, so a window does not end
+ * inside a token.
+ */
+export function splitLongLine(
+  line: string,
+  maxChars: number
+): Array<{ charStart: number; charEnd: number }> {
+  const windows: Array<{ charStart: number; charEnd: number }> = [];
+  let cursor = 0;
+
+  while (cursor < line.length) {
+    let end = Math.min(cursor + maxChars, line.length);
+    if (end < line.length) {
+      // Never take a delimiter that would leave the window less than half
+      // full: a run of delimiters (minified JSON) would otherwise emit a
+      // window per character.
+      const earliest = cursor + Math.ceil(maxChars / 2);
+      for (let i = end - 1; i >= earliest; i--) {
+        if (WINDOW_DELIMITERS.has(line[i])) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    windows.push({ charStart: cursor, charEnd: end });
+    cursor = end;
+  }
+
+  return windows;
+}
 
 export function chunkFiles(
   files: Array<{ path: string; language: string; content: string }>
@@ -29,26 +69,46 @@ export function chunkFiles(
       // Trim whole lines from the end until the chunk fits, so endLine is
       // always the last line present in content. Track the joined length
       // instead of re-joining the slice on every step. A single line longer
-      // than the cap is kept on its own and truncated below, so chunking
-      // still makes progress on minified files.
+      // than the cap cannot be trimmed this way; it is split into windows of
+      // that line below, so chunking still makes progress on minified files.
       let length = end - start - 1;
       for (let i = start; i < end; i++) length += lines[i].length;
       while (length > MAX_CHUNK_CHARS && end - start > 1) {
         end--;
         length -= lines[end].length + 1;
       }
-      const slice = lines.slice(start, end).join('\n');
-
-      if (slice.trim().length > 0) {
-        chunks.push({
-          id: `${file.path}#${chunkIndex}`,
-          filePath: file.path,
-          startLine: start + 1,
-          endLine: end,
-          language: fenceLang,
-          content: slice.slice(0, MAX_CHUNK_CHARS),
-        });
-        chunkIndex++;
+      if (end - start === 1 && lines[start].length > MAX_CHUNK_CHARS) {
+        // One source line longer than the cap: every window keeps that line's
+        // number and carries the character offsets it holds, so the content is
+        // exactly the range the chunk claims. A window is emitted even when it
+        // is only whitespace, because dropping it would lose source the way the
+        // old truncation did.
+        for (const window of splitLongLine(lines[start], MAX_CHUNK_CHARS)) {
+          chunks.push({
+            id: `${file.path}#${chunkIndex}`,
+            filePath: file.path,
+            startLine: start + 1,
+            endLine: start + 1,
+            language: fenceLang,
+            content: lines[start].slice(window.charStart, window.charEnd),
+            charStart: window.charStart,
+            charEnd: window.charEnd,
+          });
+          chunkIndex++;
+        }
+      } else {
+        const slice = lines.slice(start, end).join('\n');
+        if (slice.trim().length > 0) {
+          chunks.push({
+            id: `${file.path}#${chunkIndex}`,
+            filePath: file.path,
+            startLine: start + 1,
+            endLine: end,
+            language: fenceLang,
+            content: slice,
+          });
+          chunkIndex++;
+        }
       }
 
       if (end >= lines.length) break;
@@ -107,7 +167,7 @@ export async function embedRepositoryChunks(chunks: CodeChunk[], metadata: RepoM
 
   const inputs = indicesToEmbed.map((idx) => {
     const c = chunks[idx];
-    return `File: ${c.filePath} (lines ${c.startLine}-${c.endLine})\n${c.content}`;
+    return `File: ${c.filePath} (${formatSourceSpan(c)})\n${c.content}`;
   });
 
   try {
@@ -247,6 +307,8 @@ export async function retrieveRelevantChunks(params: {
       filePath: item.chunk.filePath,
       startLine: item.chunk.startLine,
       endLine: item.chunk.endLine,
+      charStart: item.chunk.charStart,
+      charEnd: item.chunk.charEnd,
       language: item.chunk.language,
       content: item.chunk.content,
       score: Number(item.score.toFixed(3)),

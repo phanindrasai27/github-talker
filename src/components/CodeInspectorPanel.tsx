@@ -11,6 +11,7 @@ import {
   MessageSquarePlus,
 } from 'lucide-react';
 import type { RetrievedSource } from '@/lib/types';
+import { formatSourceSpanLabel } from '@/lib/citation';
 
 export interface ActiveFileContent {
   path: string;
@@ -160,7 +161,7 @@ export default function CodeInspectorPanel({
                       </button>
                       <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
                         <span>
-                          Lines {src.startLine}–{src.endLine}
+                          {formatSourceSpanLabel(src)}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{Math.round(src.score * 100)}% relevance</span>
