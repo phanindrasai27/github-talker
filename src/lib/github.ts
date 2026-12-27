@@ -268,6 +268,49 @@ const GENERATED_FILE_NAMES = new Set(['npm-shrinkwrap.json']);
 
 const VENDORED_DIR_NAMES = new Set(['vendor', 'third_party', 'third-party', 'external', 'bower_components']);
 
+// Test fixtures and recorded snapshots: data a repository keeps to test with,
+// not to answer questions from.
+const FIXTURE_DIR_NAMES = new Set([
+  'fixtures',
+  '__fixtures__',
+  'testdata',
+  'test-data',
+  'test_data',
+  'snapshots',
+  '__snapshots__',
+  'mocks',
+  '__mocks__',
+]);
+
+// Manifests and tool configuration: JSON and TOML that describe a build rather
+// than carry a repository's data.
+const MANIFEST_FILE_NAMES = new Set([
+  'package.json',
+  'bower.json',
+  'composer.json',
+  'manifest.json',
+  'manifest.webmanifest',
+  'tsconfig.json',
+  'jsconfig.json',
+  'renovate.json',
+  'lerna.json',
+  'nx.json',
+  'turbo.json',
+  'angular.json',
+  'vercel.json',
+  'netlify.toml',
+  'deno.json',
+  'deno.jsonc',
+  'pyproject.toml',
+  'setup.cfg',
+]);
+
+// Any file that calls itself a lock file, whatever a project named it:
+// grades.lock.json, thing.lock.yaml, Cargo.lock.
+const LOCK_FILE_SHAPE = /\.lock(\.(json|ya?ml|toml))?$/;
+
+const FIXTURE_FILE_SHAPE = /\.(fixture|snapshot)\.json$/;
+
 export function scoreFilePriority(filePath: string, size: number): number {
   const lower = filePath.toLowerCase();
   const depth = filePath.split('/').length;
@@ -314,14 +357,20 @@ export function scoreFilePriority(filePath: string, size: number): number {
   if (lower.startsWith('docs/') && fileName !== 'readme.md') {
     score -= 10;
   }
-  if (fileName.endsWith('.json') && depth > 1) {
-    score -= 20;
-  }
   // Prefer shallower files
   score -= depth * 4;
-  // Generated and vendored artifacts, named rather than guessed from size.
+  // Generated, vendored, fixture and manifest files, named rather than guessed
+  // from a file's size or from its being JSON at all: a repository's own data
+  // file is the thing a question is often about, and a blanket penalty on
+  // nested .json could not tell it from a fixture or a workspace manifest.
   const dirs = lower.split('/').slice(0, -1);
-  if (GENERATED_FILE_NAMES.has(fileName) || dirs.some((d) => VENDORED_DIR_NAMES.has(d))) {
+  if (
+    GENERATED_FILE_NAMES.has(fileName) ||
+    MANIFEST_FILE_NAMES.has(fileName) ||
+    LOCK_FILE_SHAPE.test(fileName) ||
+    FIXTURE_FILE_SHAPE.test(fileName) ||
+    dirs.some((d) => VENDORED_DIR_NAMES.has(d) || FIXTURE_DIR_NAMES.has(d))
+  ) {
     score -= 20;
   }
   // A built documentation page is output, not source, however large it is.

@@ -63,6 +63,38 @@ test('generated and vendored artifacts are demoted by name', () => {
   );
 });
 
+test('a lock file is caught by its ending, not by a list of names', () => {
+  // isIndexableFile admits these two, so the rule can actually fire on them.
+  assert.ok(
+    scoreFilePriority('protocols/grades.lock.json', 900) < scoreFilePriority('protocols/grades.json', 900),
+    'a project lock file named .lock.json ranks below the same file without the lock ending'
+  );
+  assert.ok(
+    scoreFilePriority('config/thing.lock.yaml', 900) < scoreFilePriority('config/thing.yaml', 900),
+    'a lock file with a yaml ending is caught too'
+  );
+});
+
+test('test fixtures and workspace manifests are demoted, and a repository\'s own data is not', () => {
+  assert.ok(
+    scoreFilePriority('test/fixtures/orders.json', 5000) < scoreFilePriority('data/orders.json', 5000),
+    'a fixture ranks below the same data outside a fixture directory'
+  );
+  assert.ok(
+    scoreFilePriority('data/orders.fixture.json', 5000) < scoreFilePriority('data/orders.json', 5000),
+    'a .fixture.json file ranks below the same data'
+  );
+  assert.ok(
+    scoreFilePriority('packages/app/package.json', 900) < scoreFilePriority('packages/app/orders.json', 900),
+    'a nested manifest ranks below a data file beside it'
+  );
+  assert.equal(
+    scoreFilePriority('library/library.json', 983954),
+    scoreFilePriority('library/library.json', 4000),
+    'a repository\'s own large data file is not penalised for being large'
+  );
+});
+
 test('a vendored directory is caught at any depth', () => {
   assert.ok(
     scoreFilePriority('packages/app/third_party/widget.ts', 5000) <
