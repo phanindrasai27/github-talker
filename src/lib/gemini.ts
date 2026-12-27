@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { formatSourceSpan } from './citation';
 import type { ChatTurn, RepoMetadata, RepoSummary, RetrievedSource } from './types';
 import { requireSamePublicRepo } from './github';
 
@@ -230,7 +231,7 @@ export async function createChatResponseStream(params: {
       ? sources
           .map(
             (src, idx) =>
-              `[Source ${idx + 1}] ${src.filePath} (lines ${src.startLine}-${src.endLine}):\n\`\`\`${src.language}\n${src.content}\n\`\`\``
+              `[Source ${idx + 1}] ${src.filePath} (${formatSourceSpan(src)}):\n\`\`\`${src.language}\n${src.content}\n\`\`\``
           )
           .join('\n\n')
       : 'No matching indexed code chunks were retrieved for this query.';
@@ -245,7 +246,7 @@ ${filePathsPreview.slice(0, 100).join('\n')}
 
 Guidelines:
 1. Ground every technical explanation strictly in the retrieved code snippets and repository tree below.
-2. Always cite exact file paths and line ranges inline when referencing implementation details (for example: \`src/router.ts\` (L42–L78)).
+2. Always cite exact file paths and line ranges inline when referencing implementation details (for example: \`src/router.ts\` (L42–L78)). When a source header gives a character range of one line, cite that too, as \`path:line (chars a-b)\`, because the snippet is that part of the line and not the whole of it.
 3. Use clean Markdown: concise headings when helpful, bullet lists for multi-step flows, and fenced code blocks with language identifiers.
 4. If the retrieved snippets do not contain the exact file needed to answer completely, clearly say which file in the tree would need to be inspected next rather than fabricating code.
 5. Keep answers focused, authoritative, and developer-grade.`;

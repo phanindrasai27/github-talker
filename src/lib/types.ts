@@ -61,6 +61,11 @@ export interface CodeChunk {
   filePath: string;
   startLine: number;
   endLine: number;
+  // Set only when the chunk is one window of a line longer than the cap:
+  // 0-based character offsets within startLine, charEnd exclusive. The chunk's
+  // content is exactly that slice, and startLine equals endLine.
+  charStart?: number;
+  charEnd?: number;
   language: string;
   content: string;
   embedding?: number[];
@@ -71,6 +76,8 @@ export interface RetrievedSource {
   filePath: string;
   startLine: number;
   endLine: number;
+  charStart?: number;
+  charEnd?: number;
   language: string;
   content: string;
   score: number;
