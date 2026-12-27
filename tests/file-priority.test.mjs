@@ -45,9 +45,15 @@ test('a stub too small to answer anything is demoted, at the boundary it claims'
 test('generated and vendored artifacts are demoted by name', () => {
   // npm-shrinkwrap.json is the only lock file name isIndexableFile admits, so it
   // is the only one this rule can be tested on; the rest never reach scoring.
-  assert.ok(
-    scoreFilePriority('npm-shrinkwrap.json', 900000) < scoreFilePriority('src/index.ts', 900),
-    'the one lockfile that reaches the scorer ranks below ordinary source'
+  // Compare it against a path that differs only by being unnamed - same depth,
+  // same extension, same size - so the 20 points the rule adds are the only
+  // difference between the two scores. Comparing it against src/index.ts instead
+  // spans 141 points that have nothing to do with this rule, and emptying the set
+  // would leave the test green.
+  assert.equal(
+    scoreFilePriority('npm-shrinkwrap.json', 900),
+    scoreFilePriority('other.json', 900) - 20,
+    'the named lockfile loses exactly the 20 points the rule adds, and nothing else'
   );
   assert.ok(
     scoreFilePriority('vendor/lib/thing.ts', 5000) < scoreFilePriority('src/thing.ts', 5000),
