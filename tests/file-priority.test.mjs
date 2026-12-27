@@ -29,6 +29,19 @@ test('a large source file is not ranked below a small one', () => {
   );
 });
 
+test('a stub too small to answer anything is demoted, at the boundary it claims', () => {
+  // The only comparison that can see this rule is across its own threshold.
+  assert.ok(
+    scoreFilePriority('docs/index.md', 79) < scoreFilePriority('docs/index.md', 80),
+    '79 bytes must rank below 80 on the same path'
+  );
+  assert.equal(
+    scoreFilePriority('docs/index.md', 80),
+    scoreFilePriority('docs/index.md', 4000),
+    'above the threshold, size must not matter at all'
+  );
+});
+
 test('generated and vendored artifacts are demoted by name', () => {
   assert.ok(
     scoreFilePriority('package-lock.json', 900000) < scoreFilePriority('src/index.ts', 900),

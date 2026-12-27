@@ -334,6 +334,10 @@ export function scoreFilePriority(filePath: string, size: number): number {
   if (/\.(html|htm)$/.test(fileName) && dirs.includes('docs')) {
     score -= 20;
   }
+  // A file too small to answer anything: a 40-byte documentation stub, an empty
+  // barrel, a placeholder. Measured on prometheus, removing this rule puts three
+  // docs stubs of 37-42 bytes into the top 60 in place of a README and two real
+  // source tools, so it earns its place - and it is the only size rule left.
   if (size < 80) score -= 15;
 
   return score;
