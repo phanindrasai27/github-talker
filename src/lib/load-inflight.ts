@@ -3,14 +3,22 @@
 // request for the same repository inside the load window fetches the tree and
 // the files again, embeds the same chunks again, and writes the same session
 // key a second time. Two things are kept here: the loads that are running now,
-// so a second caller can share one, and the order the loads for a repository
-// started in, so a slow load cannot put an older snapshot back over a newer one.
+// so a second caller can share one, and which load for a repository started
+// last, so a slow load cannot put an older snapshot back over a newer one.
 
 declare global {
   var __githubTalkerInflightLoads: Map<string, Promise<unknown>> | undefined;
-  var __githubTalkerLoadOrder:
-    | { sequence: number; newest: Map<string, number> }
-    | undefined;
+  var __githubTalkerLoadOrder: Map<string, LoadOrder> | undefined;
+  var __githubTalkerLoadSequence: number | undefined;
+}
+
+interface LoadOrder {
+  // The sequence number of the load for this repository that started last.
+  newest: number;
+  // How many of its loads are still running. The entry is dropped when the last
+  // one finishes, so the map only ever holds repositories being loaded now
+  // rather than one entry per repository ever seen.
+  running: number;
 }
 
 function inflightLoads(): Map<string, Promise<unknown>> {
@@ -20,33 +28,34 @@ function inflightLoads(): Map<string, Promise<unknown>> {
   return globalThis.__githubTalkerInflightLoads;
 }
 
-function loadOrder(): { sequence: number; newest: Map<string, number> } {
+function loadOrder(): Map<string, LoadOrder> {
   if (!globalThis.__githubTalkerLoadOrder) {
-    globalThis.__githubTalkerLoadOrder = { sequence: 0, newest: new Map<string, number>() };
+    globalThis.__githubTalkerLoadOrder = new Map<string, LoadOrder>();
   }
   return globalThis.__githubTalkerLoadOrder;
 }
 
 /**
  * What makes two requests the same piece of work: the repository, the branch
- * asked for, how many files, and whether the cache is to be bypassed. Two
+ * being loaded, how many files, and whether the cache is to be bypassed. Two
  * requests that differ in any of these produce different records, so they are
  * different loads and are allowed to run at the same time.
  *
- * The branch is part of it even when the request leaves it out: a request with
- * no branch resolves to the default branch only after the metadata call, so
- * there is nothing earlier to key on.
+ * The branch is the one the load will actually read, not the one the request
+ * spelled: a request that names no branch resolves to the default branch before
+ * this key is built, so `owner/repo` and `owner/repo` with `branch: main` are
+ * one key on a repository whose default branch is main.
  */
 export function buildLoadKey(params: {
   owner: string;
   repo: string;
-  branch?: string;
+  branch: string;
   maxFiles: number;
   forceReload: boolean;
 }): string {
   return [
     `github:${params.owner.toLowerCase()}/${params.repo.toLowerCase()}`,
-    params.branch || '(default)',
+    params.branch,
     String(params.maxFiles),
     params.forceReload ? 'force' : 'cached',
   ].join('|');
@@ -75,23 +84,36 @@ export function loadOnce<T>(
 
 /** A number that orders loads by when their requests arrived. */
 export function nextLoadSequence(): number {
-  const order = loadOrder();
-  order.sequence += 1;
-  return order.sequence;
+  return (globalThis.__githubTalkerLoadSequence = (globalThis.__githubTalkerLoadSequence ?? 0) + 1);
 }
 
 /**
- * Record that this load is the newest one running for `repoKey`. Called as soon
- * as the repository identity is known, which is before the provider calls, so
- * a load that finishes late still knows a later one exists.
+ * Record that this load is running for `repoKey` and that it started at
+ * `sequence`. Called as soon as the repository identity is known, which is
+ * before the provider calls, so a load that finishes late still knows a later
+ * one exists. Every call needs its `releaseLoad` when the load settles.
  */
 export function claimNewestLoad(repoKey: string, sequence: number): void {
   const order = loadOrder();
-  const newest = order.newest.get(repoKey);
-  if (newest === undefined || sequence > newest) order.newest.set(repoKey, sequence);
+  const entry = order.get(repoKey);
+  if (!entry) {
+    order.set(repoKey, { newest: sequence, running: 1 });
+    return;
+  }
+  entry.running += 1;
+  if (sequence > entry.newest) entry.newest = sequence;
+}
+
+/** Mark this load finished, and forget the repository once nothing is running. */
+export function releaseLoad(repoKey: string): void {
+  const order = loadOrder();
+  const entry = order.get(repoKey);
+  if (!entry) return;
+  entry.running -= 1;
+  if (entry.running <= 0) order.delete(repoKey);
 }
 
 /** Whether no load for this repository started after this one. */
 export function isNewestLoad(repoKey: string, sequence: number): boolean {
-  return loadOrder().newest.get(repoKey) === sequence;
+  return loadOrder().get(repoKey)?.newest === sequence;
 }

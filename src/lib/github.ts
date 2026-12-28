@@ -411,7 +411,7 @@ function getGitHubHeaders(useToken: boolean): Record<string, string> {
   return headers;
 }
 
-interface GitHubRepoApiResponse {
+export interface GitHubRepoApiResponse {
   id: number;
   visibility?: string;
   private?: boolean;
@@ -558,12 +558,30 @@ export async function verifyPublicGitHubRepo(
   }
 }
 
+// A caller may hand over the metadata it already verified. It is only used when
+// it names the repository being loaded; anything else is fetched again rather
+// than trusted.
+async function verifiedFor(
+  verified: GitHubRepoApiResponse | undefined,
+  owner: string,
+  repo: string
+): Promise<GitHubRepoApiResponse> {
+  if (verified && verified.full_name.toLowerCase() === `${owner}/${repo}`.toLowerCase()) {
+    return verified;
+  }
+  return verifyPublicGitHubRepo(owner, repo);
+}
+
 export async function fetchGitHubRepoSnapshot(params: {
   owner: string;
   repo: string;
   branch?: string;
   maxFiles?: number;
   maxIndexedBytes?: number;
+  // The answer from verifyPublicGitHubRepo, when the caller already asked. A
+  // load resolves its branch from it before any work starts, so passing it here
+  // keeps that to one metadata call per load instead of two.
+  verified?: GitHubRepoApiResponse;
 }): Promise<{
   metadata: RepoMetadata;
   tree: TreeItem[];
@@ -575,7 +593,7 @@ export async function fetchGitHubRepoSnapshot(params: {
   const { owner, repo } = params;
   const maxFiles = resolveMaxFiles(params.maxFiles);
   const maxIndexedBytes = Math.max(params.maxIndexedBytes ?? DEFAULT_MAX_INDEXED_BYTES, 1);
-  const repoData = await verifyPublicGitHubRepo(owner, repo);
+  const repoData = await verifiedFor(params.verified, owner, repo);
   const targetBranch = params.branch?.trim() || repoData.default_branch || 'main';
   if (!isSafeGitRef(targetBranch)) throw new Error('Invalid Git branch or ref.');
   const repoPath = `${encodeURIComponent(repoData.owner.login)}/${encodeURIComponent(repoData.name)}`;

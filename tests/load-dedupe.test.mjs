@@ -266,3 +266,102 @@ test('a second request shares a load that ends in a refusal, and nothing is cach
   assert.equal(state.embedCalls, 1, 'the shared load still asked the provider once');
   assert.equal(state.treeCalls, 1);
 });
+
+test('the two ways a person names a repository are one load, not two', async (t) => {
+  process.env.GEMINI_API_KEY = 'offline-test-value';
+  const store = memory(t);
+  let releaseEmbed;
+  let embedEntered;
+  const held = new Promise((resolve) => { releaseEmbed = resolve; });
+  const entered = new Promise((resolve) => { embedEntered = resolve; });
+  const state = counters({
+    onEmbed: async (n) => {
+      if (n === 1) {
+        embedEntered();
+        await held;
+      }
+      return Response.json({ embeddings: [{ values: [0.5] }] });
+    },
+  });
+  t.mock.method(globalThis, 'fetch', provider(state));
+
+  // `owner/repo` resolves to the default branch, which is main here, so this and
+  // the request below are the same piece of work.
+  const first = postLoad(request({ repoUrl: 'example-owner/example-repo' }));
+  await entered;
+
+  const second = gatedRequest({ repoUrl: 'https://github.com/example-owner/example-repo/tree/main' });
+  const secondResponse = postLoad(second.request);
+  second.release();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  releaseEmbed();
+  const [firstRes, secondRes] = await Promise.all([first, secondResponse]);
+  const secondBody = await secondRes.json();
+
+  assert.equal(firstRes.status, 200);
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondBody.sharedLoad, true, 'the second name for the repository shared the load');
+  assert.equal(state.treeCalls, 1, 'the tree is fetched once for one repository');
+  assert.equal(state.rawCalls, 1);
+  assert.equal(state.embedCalls, 1, 'the embedding path is entered once for one repository');
+  assert.equal(state.summaryCalls, 1);
+  assert.equal(store.sets, 1, 'the session cache is written once');
+});
+
+test('a later load that fails does not empty a session an earlier load filled', async (t) => {
+  process.env.GEMINI_API_KEY = 'offline-test-value';
+  const store = memory(t);
+  let releaseEmbed;
+  let embedEntered;
+  const held = new Promise((resolve) => { releaseEmbed = resolve; });
+  const entered = new Promise((resolve) => { embedEntered = resolve; });
+  const state = counters({
+    onEmbed: async (n) => {
+      if (n === 1) {
+        embedEntered();
+        await held;
+      }
+      return Response.json({ embeddings: [{ values: [0.5] }] });
+    },
+  });
+  // The second load's tree is empty, so it is refused after it has claimed the
+  // session key and before it writes anything.
+  let trees = 0;
+  const base = provider(state);
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).includes('/git/trees/')) {
+      trees += 1;
+      if (trees === 2) {
+        state.treeCalls += 1;
+        return Response.json({ tree: [] });
+      }
+    }
+    return base(url, options);
+  });
+
+  const slow = postLoad(request({ repoUrl: 'example-owner/example-repo', maxFiles: 40 }));
+  await entered;
+  const refused = await postLoad(request({ repoUrl: 'example-owner/example-repo', maxFiles: 80 }));
+  assert.equal(refused.status, 400, 'the load that started later is the one that fails');
+  releaseEmbed();
+
+  const slowRes = await slow;
+  assert.equal(slowRes.status, 200);
+  const stored = await getPublicRepo(buildRepoKey(fixture.id, 'main'));
+  assert.ok(stored, 'the load that finished keeps its record when the later one wrote nothing');
+  assert.equal(stored.metadata.commitSha, commitSha);
+  assert.equal(store.sets, 1);
+});
+
+test('the start-order record is dropped once nothing is running for a repository', async (t) => {
+  process.env.GEMINI_API_KEY = 'offline-test-value';
+  memory(t);
+  const state = counters();
+  t.mock.method(globalThis, 'fetch', provider(state));
+
+  const res = await postLoad(request({ repoUrl: 'example-owner/example-repo' }));
+  assert.equal(res.status, 200);
+  assert.equal(globalThis.__githubTalkerLoadOrder.size, 0, 'no entry is kept for a finished load');
+  assert.equal(globalThis.__githubTalkerInflightLoads.size, 0);
+});
