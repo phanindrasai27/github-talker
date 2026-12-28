@@ -116,6 +116,10 @@ export interface LoadedRepoResponse {
   tree: TreeItem[];
   skippedFiles?: SkippedIndexFile[];
   loadedAt: number;
+  // Set on the answer to a request that arrived while a load of the same
+  // repository was already running: this is that load's result, not a second
+  // load of the same work.
+  sharedLoad?: boolean;
 }
 
 export interface RepoSummaryListItem {
