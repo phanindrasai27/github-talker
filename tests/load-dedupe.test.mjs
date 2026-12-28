@@ -309,6 +309,55 @@ test('the two ways a person names a repository are one load, not two', async (t)
   assert.equal(store.sets, 1, 'the session cache is written once');
 });
 
+test('loads for two branches of one repository do not share work or answers', async (t) => {
+  process.env.GEMINI_API_KEY = 'offline-test-value';
+  const store = memory(t);
+  let releaseMainEmbed;
+  let mainEmbedEntered;
+  const heldMain = new Promise((resolve) => { releaseMainEmbed = resolve; });
+  const mainEntered = new Promise((resolve) => { mainEmbedEntered = resolve; });
+  const state = counters({
+    onEmbed: async (n) => {
+      if (n === 1) {
+        mainEmbedEntered();
+        await heldMain;
+      }
+      return Response.json({ embeddings: [{ values: [0.5] }] });
+    },
+  });
+  t.mock.method(globalThis, 'fetch', provider(state));
+
+  const mainLoad = postLoad(request({ repoUrl: 'example-owner/example-repo', branch: 'main' }));
+  await mainEntered;
+
+  const dev = gatedRequest({ repoUrl: 'example-owner/example-repo', branch: 'dev' });
+  const devLoad = postLoad(dev.request);
+  dev.release();
+  // Let the second request finish repository verification and reach the load key
+  // while main is still held in the embedding call.
+  for (let i = 0; i < 20 && state.metadataCalls < 3; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(state.metadataCalls >= 3, 'the second branch request verified the repository');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  releaseMainEmbed();
+  const [mainRes, devRes] = await Promise.all([mainLoad, devLoad]);
+  const [mainBody, devBody] = await Promise.all([mainRes.json(), devRes.json()]);
+
+  assert.equal(mainRes.status, 200);
+  assert.equal(devRes.status, 200);
+  assert.equal(mainBody.metadata.branch, 'main');
+  assert.equal(devBody.metadata.branch, 'dev');
+  assert.equal(mainBody.sharedLoad, undefined);
+  assert.equal(devBody.sharedLoad, undefined, 'the dev request started its own load');
+  assert.equal(state.commitCalls, 2, 'each branch resolves its own commit');
+  assert.equal(state.treeCalls, 2, 'each branch fetches its own tree');
+  assert.equal(state.embedCalls, 2, 'each branch enters the embedding path');
+  assert.equal(state.summaryCalls, 2);
+  assert.equal(store.sets, 2, 'each branch writes its own session record');
+});
+
 test('a later load that fails does not empty a session an earlier load filled', async (t) => {
   process.env.GEMINI_API_KEY = 'offline-test-value';
   const store = memory(t);
