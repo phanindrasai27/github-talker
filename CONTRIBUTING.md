@@ -6,6 +6,8 @@ line-numbered citations. Next.js app router, TypeScript, Gemini on the server.
 Bug reports, tests and small features are welcome. If you are picking your first issue,
 look for `good first issue`.
 
+**Where to start.** The open asks across this family, each with the command that decides it is done, are in [contributing.md](https://github.com/phanindrasai27/evidence/blob/main/contributing.md). This repository's own open asks are the issues labelled [`good first issue`](https://github.com/phanindrasai27/github-talker/labels/good%20first%20issue), and `kind:` and `size:` on each one say what it is and how long it should take.
+
 ## Set up
 
 Node 22 and npm.
