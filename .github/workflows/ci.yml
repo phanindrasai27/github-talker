@@ -32,6 +32,11 @@ jobs:
         run: npm run lint
       - name: Tests
         run: npm test
+      # The eval reads the checkout, so it needs no key and no network: a citation is right when
+      # the file, the range and the quoted code are all there. This is the app's own check of its
+      # own grounding claim, and it is here because a check that only runs on a laptop is a claim.
+      - name: Citation eval
+        run: npm run eval
       # The build needs no GEMINI_API_KEY: the routes read it per request, not at build time.
       - name: Build
         run: npm run build
