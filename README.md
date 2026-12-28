@@ -2,6 +2,8 @@
 
 A full-stack codebase intelligence workspace that lets you ingest, explore, and chat with any public GitHub repository using hybrid semantic retrieval and grounded line-numbered code citations.
 
+GitHub Talker is one of eight repositories in the same family. The others are tools for checking whether a change made a system worse; [Where to start](https://github.com/phanindrasai27/evidence) says which one to open.
+
 ## Features
 
 - **Direct GitHub Ingestion**: Load any public repository by URL (`https://github.com/owner/repo` or `owner/repo`), with optional branch selection and configurable file indexing depth (`40`, `60`, or `100` priority files).
