@@ -1,7 +1,7 @@
 {
  "format": "commands/1",
  "tool": "github-talker",
- "note": "The commands the principles grid runs for this tool. An id is `tool.name`; basis.commands resolves it here and runs the argv, no shell. A cell names an id, never a command line.",
+ "note": "The commands the principles grid runs for this tool. An id is `tool.name`; basis.commands resolves it here and runs the argv, no shell. A cell names an id, never a command line. An entry may declare a `setup` argv that runs first, for a command that cannot pass on a fresh clone until something is installed.",
  "commands": {
   "app-github-talker-p4": {
    "argv": [
@@ -46,7 +46,13 @@
     "npm",
     "test"
    ],
-   "exit": 0
+   "exit": 0,
+   "setup": [
+    "npm",
+    "ci",
+    "--no-audit",
+    "--no-fund"
+   ]
   }
  }
 }
