@@ -123,3 +123,32 @@ test('an empty index returns nothing rather than failing', async () => {
   const sources = await retrieveRelevantChunks({ chunks: [], query: 'anything', metadata });
   assert.deepEqual(sources, []);
 });
+
+test('a question phrased the way a person phrases it finds the code that answers it, not the prose around it', async () => {
+  // The answer's prose never says "attempts": only its code does. The chunk that
+  // shares a word with the question says it in prose and answers nothing.
+  const answer = chunk(
+    'src/backoff.ts',
+    1,
+    [
+      '// Grows the wait after each failure',
+      'export const MAX_ATTEMPTS = 8;',
+      'export function attemptsLeft(used: number) {',
+      '  return MAX_ATTEMPTS - used;',
+      '}',
+    ].join('\n')
+  );
+  const prose = chunk('src/notes.md', 1, 'The caller waits before retrying; see the design note.');
+  const unrelated = chunk('src/palette.ts', 1, 'export const colours = ["red", "green"];');
+
+  const sources = await retrieveRelevantChunks({
+    chunks: [prose, unrelated, answer],
+    query: 'how many attempts before it gives up',
+    metadata,
+    topK: 3,
+  });
+
+  assert.equal(sources.length, 3);
+  assert.equal(sources[0].filePath, 'src/backoff.ts');
+  assert.ok(!/attempt/i.test(answer.content.split('\n')[0]), 'the answer reaches the question through its code, not its prose');
+});
